@@ -1,13 +1,13 @@
 package mycraft.yuyears.neofavoriteitems.client.ui.layout;
 
-import net.minecraft.network.chat.Component;
+import mycraft.yuyears.neofavoriteitems.client.ui.NfiWidget;
+
 import mycraft.yuyears.neofavoriteitems.client.ui.control.NfiButton;
-import net.minecraft.client.gui.components.AbstractWidget;
 import java.util.ArrayList;
 import java.util.List;
 
 public final class NfiConfigSection implements NfiConfigNode {
-    private final Component title;
+    private final String title;
     private final String key;
     private final NfiButton header;
     private final int depth;
@@ -16,22 +16,22 @@ public final class NfiConfigSection implements NfiConfigNode {
     private boolean expanded;
     private Runnable changeListener = () -> {};
     private Runnable toggleListener = () -> {};
-    private AbstractWidget trailingWidget;
+    private NfiWidget trailingWidget;
 
-    public NfiConfigSection(Component title, int x, int y) {
-        this(title, title.getString(), 0, x, y);
+    public NfiConfigSection(String title, int x, int y) {
+        this(title, title, 0, x, y);
     }
 
-    public NfiConfigSection(Component title, String key, int x, int y) {
+    public NfiConfigSection(String title, String key, int x, int y) {
         this(title, key, 0, x, y);
     }
 
-    public NfiConfigSection(Component title, String key, int depth, int x, int y) {
+    public NfiConfigSection(String title, String key, int depth, int x, int y) {
         this.title = title;
         this.key = key;
         this.depth = Math.max(0, depth);
         this.header = new NfiButton(x, y, 1, 20,
-            Component.literal("▸ " + title.getString()), ignored -> setExpanded(!expanded));
+            ("▸ " + title), ignored -> setExpanded(!expanded));
         this.header.setSectionHeader(true);
     }
 
@@ -40,15 +40,15 @@ public final class NfiConfigSection implements NfiConfigNode {
     }
 
     public NfiButton header() { return header; }
-    public AbstractWidget trailingWidget() { return trailingWidget; }
-    public void setTrailingWidget(AbstractWidget widget) { trailingWidget = widget; }
+    public NfiWidget trailingWidget() { return trailingWidget; }
+    public void setTrailingWidget(NfiWidget widget) { trailingWidget = widget; }
     public void setChangeListener(Runnable listener) { changeListener = listener == null ? () -> {} : listener; }
     public void setToggleListener(Runnable listener) { toggleListener = listener == null ? () -> {} : listener; }
     public boolean expanded() { return expanded; }
     public void setExpanded(boolean value) {
         if (expanded == value) return;
         expanded = value;
-        header.setMessage(Component.literal((value ? "▾ " : "▸ ") + title.getString()));
+        header.setMessage(((value ? "▾ " : "▸ ") + title));
         changeListener.run();
         toggleListener.run();
     }
@@ -56,7 +56,7 @@ public final class NfiConfigSection implements NfiConfigNode {
     /** Applies persisted state while building a tree, without firing UI callbacks. */
     public void setExpandedSilently(boolean value) {
         expanded = value;
-        header.setMessage(Component.literal((value ? "▾ " : "▸ ") + title.getString()));
+        header.setMessage(((value ? "▾ " : "▸ ") + title));
     }
     public void add(NfiConfigRow row) { rows.add(row); }
     public void addSection(NfiConfigSection section) { if (section != null) childSections.add(section); }

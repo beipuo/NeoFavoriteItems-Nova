@@ -1,14 +1,15 @@
 package mycraft.yuyears.neofavoriteitems.client.ui.layout;
 
+import net.minecraft.client.gui.FontRenderer;
+import mycraft.yuyears.neofavoriteitems.client.ui.NfiGraphics;
+import mycraft.yuyears.neofavoriteitems.client.ui.NfiWidget;
+
 import mycraft.yuyears.neofavoriteitems.client.ui.NfiUiRenderer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.HashSet;
-import net.minecraft.client.gui.Font;
-import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.network.chat.Component;
 
 public final class NfiConfigPanel {
     static final int ROW_HEIGHT = 24;
@@ -48,8 +49,8 @@ public final class NfiConfigPanel {
         refreshVisibility();
     }
 
-    public void addLeftWidget(net.minecraft.client.gui.components.AbstractWidget widget) {
-        NfiConfigRow row = new NfiConfigRow(Component.empty(), widget);
+    public void addLeftWidget(NfiWidget widget) {
+        NfiConfigRow row = new NfiConfigRow("", widget);
         row.resize(controlWidth());
         rows.add(row);
         leftAlignedRows.add(row);
@@ -58,12 +59,12 @@ public final class NfiConfigPanel {
         refreshVisibility();
     }
 
-    public NfiConfigSection beginSection(Component title) {
+    public NfiConfigSection beginSection(String title) {
         String prefix = sectionStack.isEmpty() ? "" : sectionStack.getLast().stableKey() + ".";
-        return beginSection(title, prefix + title.getString());
+        return beginSection(title, prefix + title);
     }
 
-    public NfiConfigSection beginSection(Component title, String stableKey) {
+    public NfiConfigSection beginSection(String title, String stableKey) {
         NfiConfigSection section = new NfiConfigSection(title, stableKey, sectionStack.size(), baseX, baseY);
         activeSection = section;
         section.header().setWidth(Math.max(1, width - 4 - section.depth() * 12));
@@ -83,11 +84,11 @@ public final class NfiConfigPanel {
     }
 
     /** Starts a root section without relying on the mutable active-section stack. */
-    public NfiConfigSectionHandle section(Component title, String stableKey) {
+    public NfiConfigSectionHandle section(String title, String stableKey) {
         return new NfiConfigSectionHandle(this, createSection(null, title, stableKey));
     }
 
-    NfiConfigSectionHandle beginHandleChild(NfiConfigSection parent, Component title, String stableKey) {
+    NfiConfigSectionHandle beginHandleChild(NfiConfigSection parent, String title, String stableKey) {
         return new NfiConfigSectionHandle(this, createSection(parent, title, stableKey));
     }
 
@@ -99,7 +100,7 @@ public final class NfiConfigPanel {
         refreshVisibility();
     }
 
-    private NfiConfigSection createSection(NfiConfigSection parent, Component title, String stableKey) {
+    private NfiConfigSection createSection(NfiConfigSection parent, String title, String stableKey) {
         int depth = parent == null ? 0 : parent.depth() + 1;
         NfiConfigSection section = new NfiConfigSection(title, stableKey, depth, baseX, baseY);
         section.header().setWidth(Math.max(1, width - 4 - depth * 12));
@@ -122,9 +123,9 @@ public final class NfiConfigPanel {
         if (!sectionStack.isEmpty()) sectionStack.removeLast();
         activeSection = sectionStack.isEmpty() ? null : sectionStack.getLast();
     }
-    public List<net.minecraft.client.gui.components.AbstractWidget> sectionHeaders() {
-        List<net.minecraft.client.gui.components.AbstractWidget> result = new ArrayList<>();
-        java.util.Set<net.minecraft.client.gui.components.AbstractWidget> seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+    public List<NfiWidget> sectionHeaders() {
+        List<NfiWidget> result = new ArrayList<>();
+        java.util.Set<NfiWidget> seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
         sections.forEach(section -> collectHeaders(section, result, seen));
         return result;
     }
@@ -135,8 +136,8 @@ public final class NfiConfigPanel {
         refreshVisibility();
     }
 
-    private static void collectHeaders(NfiConfigSection section, List<net.minecraft.client.gui.components.AbstractWidget> result,
-                                       java.util.Set<net.minecraft.client.gui.components.AbstractWidget> seen) {
+    private static void collectHeaders(NfiConfigSection section, List<NfiWidget> result,
+                                       java.util.Set<NfiWidget> seen) {
         if (seen.add(section.header())) result.add(section.header());
         if (section.trailingWidget() != null && seen.add(section.trailingWidget())) result.add(section.trailingWidget());
         section.childSections().forEach(child -> collectHeaders(child, result, seen));
@@ -195,6 +196,7 @@ public final class NfiConfigPanel {
 
     /** Handles section chrome before Screen widget dispatch, preventing first-click focus swallowing. */
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        if (button != 0) return false;
         // Use current layout entries only. Header widget rectangles may belong to a
         // previous scroll pass and can otherwise swallow clicks for a different section.
         for (NfiConfigLayout.Entry entry : layoutEntries()) {
@@ -217,13 +219,13 @@ public final class NfiConfigPanel {
         return false;
     }
 
-    public void renderLabels(GuiGraphics graphics, Font font, int color) {
+    public void renderLabels(NfiGraphics graphics, FontRenderer fontRenderer, int color) {
         if (viewportHeight == Integer.MAX_VALUE) {
-            renderAllLabels(graphics, font, color);
+            renderAllLabels(graphics, fontRenderer, color);
             return;
         }
         graphics.enableScissor(group.x(), baseY, group.x() + width, baseY + viewportHeight);
-        renderAllLabels(graphics, font, color);
+        renderAllLabels(graphics, fontRenderer, color);
         renderScrollbar(graphics);
         graphics.disableScissor();
     }
@@ -237,11 +239,11 @@ public final class NfiConfigPanel {
         return ((overflow + ROW_HEIGHT - 1) / ROW_HEIGHT) * ROW_HEIGHT;
     }
 
-    private void renderAllLabels(GuiGraphics graphics, Font font, int color) {
+    private void renderAllLabels(NfiGraphics graphics, FontRenderer fontRenderer, int color) {
         for (NfiConfigLayout.Entry entry : layoutEntries()) {
             if (!entry.visible()) continue;
             if (entry.node() instanceof NfiConfigRowNode row) {
-                row.row().renderLabel(graphics, font, group.x() + row.depth() * 12, entry.y(), color);
+                row.row().renderLabel(graphics, fontRenderer, group.x() + row.depth() * 12, entry.y(), color);
             }
         }
     }
@@ -267,7 +269,7 @@ public final class NfiConfigPanel {
                     - (section.trailingWidget() == null ? 0 : 28)));
                 section.setPosition(baseX + entry.node().depth() * 12, entry.y());
                 if (section.trailingWidget() != null) {
-                    section.trailingWidget().setPosition(baseX + width - 26 - entry.node().depth() * 12, entry.y() + 2);
+                    section.trailingWidget().setPosition(baseX + width - 26, entry.y() + 2);
                 }
             } else if (entry.node() instanceof NfiConfigRowNode row) {
                 row.row().fitIndentedWidth(controlWidth(), row.depth());
@@ -317,7 +319,7 @@ public final class NfiConfigPanel {
             || (top >= baseY && top + ROW_HEIGHT <= baseY + viewportHeight);
     }
 
-    private void renderScrollbar(GuiGraphics graphics) {
+    private void renderScrollbar(NfiGraphics graphics) {
         int maximum = maxScroll();
         if (maximum == 0) return;
         int trackX = group.x() + width - 3;

@@ -1,0 +1,61 @@
+plugins {
+    id 'java'
+    id 'net.neoforged.moddev.mcpforge' version '2.0.185-legacy'
+}
+
+group = 'mycraft.yuyears'
+version = mod_version
+base.archivesName = "NeoFavoriteItems-Nova-${minecraft_version}-clr"
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(25)
+sourceSets.main {
+    java.setSrcDirs(['common/src/main/java'])
+    resources.setSrcDirs(['common/src/main/resources'])
+}
+
+repositories {
+    mavenCentral()
+    maven { url = 'https://maven.cleanroommc.com' }
+    maven { url = 'https://maven.minecraftforge.net' }
+}
+
+mcpForge {
+    enable {
+        cleanroomVersion = cleanroom_version
+        mcpMappings = 'de.oceanlabs.mcp:mcp_stable:39-1.12@zip'
+        obfuscateJar = true
+    }
+}
+
+mixin {
+    add sourceSets.main, 'mixins.neo_favorite_items.refmap.json'
+    config 'mixins.neo_favorite_items.json'
+    config 'mixins.neo_favorite_items.compat.json'
+    writeConfigsToJarManifest = true
+}
+
+tasks.named('compileJava', JavaCompile) {
+    options.encoding = 'UTF-8'
+    // Use the same CleanMix and MixinExtras processors as the target loader.
+    options.annotationProcessorPath = sourceSets.main.compileClasspath
+    options.compilerArgs += ['-proc:full', '-Xmaxerrs', '300']
+}
+
+processResources {
+    inputs.property('version', project.version)
+    filesMatching('mcmod.info') { expand(version: project.version) }
+}
+
+jar {
+    manifest {
+        attributes('Implementation-Title': project.name, 'Implementation-Version': project.version)
+    }
+    from('LICENSE') { into 'META-INF' }
+}
+
+tasks.withType(AbstractArchiveTask).configureEach {
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+}
+
+defaultTasks 'assemble'

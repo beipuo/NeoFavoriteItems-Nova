@@ -4,12 +4,12 @@ import java.io.IOException;
 import java.util.HashMap;
 import java.util.Map;
 
-import com.mojang.blaze3d.platform.NativeImage;
+import java.awt.image.BufferedImage;
 
 import mycraft.yuyears.neofavoriteitems.DebugLogger;
 import net.minecraft.client.Minecraft;
-import net.minecraft.resources.ResourceLocation;
-import net.minecraft.server.packs.resources.ResourceManager;
+import net.minecraft.util.ResourceLocation;
+import net.minecraft.client.resources.IResourceManager;
 
 /** Caches resource dimensions once per client resource-manager generation. */
 public final class TextureRegistry {
@@ -18,13 +18,13 @@ public final class TextureRegistry {
     private static final TextureMetadata DEFAULT = new TextureMetadata(16, 16);
 
     private final Map<ResourceLocation, TextureMetadata> metadataByTexture = new HashMap<>();
-    private ResourceManager resourceManager;
+    private IResourceManager resourceManager;
 
     public TextureMetadata get(ResourceLocation texture) {
         var customManager = mycraft.yuyears.neofavoriteitems.PlatformFavoriteSupport.getCustomTextureManager();
         TextureMetadata custom = customManager == null ? null : customManager.metadata(texture);
         if (custom != null) return custom;
-        ResourceManager currentResourceManager = Minecraft.getInstance().getResourceManager();
+        IResourceManager currentResourceManager = Minecraft.getMinecraft().getResourceManager();
         if (resourceManager != currentResourceManager) {
             resourceManager = currentResourceManager;
             metadataByTexture.clear();
@@ -38,28 +38,35 @@ public final class TextureRegistry {
     }
 
     private TextureMetadata readMetadata(ResourceLocation texture) {
-        try {
-            var resource = Minecraft.getInstance().getResourceManager().getResource(texture);
-            if (resource.isPresent()) {
-                try (var stream = resource.get().open(); NativeImage image = NativeImage.read(stream)) {
-                    if (image.getWidth() > MAX_TEXTURE_DIMENSION || image.getHeight() > MAX_TEXTURE_DIMENSION
-                        || image.getWidth() * image.getHeight() > MAX_TEXTURE_PIXELS) {
-                        DebugLogger.warn(
-                            "Overlay texture exceeds {}px limit: {} ({}x{})",
-                            MAX_TEXTURE_DIMENSION,
-                            texture,
-                            image.getWidth(),
-                            image.getHeight()
-                        );
-                        return DEFAULT;
-                    }
-                    return new TextureMetadata(image.getWidth(), image.getHeight());
-                }
-            }
+        try (var resource = Minecraft.getMinecraft().getResourceManager().getResource(texture);
+             var stream = resource.getInputStream()) {
+            BufferedImage image = decode(stream);
+            return new TextureMetadata(image.getWidth(), image.getHeight());
         } catch (IOException | RuntimeException e) {
             DebugLogger.debug("Overlay texture metadata lookup failed: texture={} error={}", texture, e.toString());
+            return DEFAULT;
         }
-        return DEFAULT;
+    }
+
+    // Read geometry before allocating a raster. The byte limit alone does not bound a compressed PNG.
+    static BufferedImage decode(java.io.InputStream stream) throws IOException {
+        try (var input = new javax.imageio.stream.MemoryCacheImageInputStream(stream)) {
+            var readers = javax.imageio.ImageIO.getImageReaders(input);
+            if (!readers.hasNext()) throw new IOException("Unsupported image format");
+            var reader = readers.next();
+            try {
+                reader.setInput(input, true, true);
+                int width = reader.getWidth(0);
+                int height = reader.getHeight(0);
+                if (width <= 0 || height <= 0 || width > MAX_TEXTURE_DIMENSION || height > MAX_TEXTURE_DIMENSION
+                    || (long) width * height > MAX_TEXTURE_PIXELS) {
+                    throw new IOException("Invalid overlay dimensions " + width + "x" + height);
+                }
+                return reader.read(0);
+            } finally {
+                reader.dispose();
+            }
+        }
     }
 
     public record TextureMetadata(int width, int height) {

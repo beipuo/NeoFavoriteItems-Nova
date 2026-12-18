@@ -1,6 +1,6 @@
 package mycraft.yuyears.neofavoriteitems.application;
 
-import mycraft.yuyears.neofavoriteitems.ConfigManager;
+import mycraft.yuyears.neofavoriteitems.ServerConfigAccess;
 import mycraft.yuyears.neofavoriteitems.DebugLogger;
 import mycraft.yuyears.neofavoriteitems.FavoritesManager;
 import mycraft.yuyears.neofavoriteitems.NeoFavoriteItemsConfig;
@@ -10,21 +10,14 @@ import mycraft.yuyears.neofavoriteitems.domain.LogicalSlotIndex;
 import mycraft.yuyears.neofavoriteitems.integration.SlotMappingService;
 
 public class InteractionGuardService {
-    private static InteractionGuardService instance;
+    private static final InteractionGuardService INSTANCE = new InteractionGuardService();
 
-    private final FavoritesManager favoritesManager;
-    private final ConfigManager configManager;
+    private final FavoritesManager favoritesManager = FavoritesManager.getInstance();
 
-    private InteractionGuardService(FavoritesManager favoritesManager, ConfigManager configManager) {
-        this.favoritesManager = favoritesManager;
-        this.configManager = configManager;
-    }
+    private InteractionGuardService() {}
 
     public static InteractionGuardService getInstance() {
-        if (instance == null) {
-            instance = new InteractionGuardService(FavoritesManager.getInstance(), ConfigManager.getInstance());
-        }
-        return instance;
+        return INSTANCE;
     }
 
     public InteractionDecision evaluate(int slot, InteractionType interactionType, boolean holdingBypassKey) {
@@ -58,10 +51,9 @@ public class InteractionGuardService {
             return InteractionDecision.allow();
         }
 
-        NeoFavoriteItemsConfig config = configManager.getConfig();
+        NeoFavoriteItemsConfig config = ServerConfigAccess.rules();
         if (!hasItem) {
             if (!config.general.lockEmptySlots || config.general.autoUnlockEmptySlots) {
-                favoritesManager.setSlotFavorite(slot, false);
                 DebugLogger.debug("Interaction allowed: slot={} type={} reason=auto_unlock_empty_slot", slot.value(), interactionType);
                 return InteractionDecision.allow();
             }
@@ -91,7 +83,7 @@ public class InteractionGuardService {
             return InteractionDecision.allow();
         }
 
-        NeoFavoriteItemsConfig config = configManager.getConfig();
+        NeoFavoriteItemsConfig config = ServerConfigAccess.rules();
         if (holdingBypassKey && config.lockBehavior.allowBypassWithKey) {
             DebugLogger.debug("Incoming item bypassed: slot={} type={} reason=bypass_key", slot.value(), interactionType);
             return InteractionDecision.allowBypass();
@@ -113,10 +105,9 @@ public class InteractionGuardService {
         boolean secondHasItem,
         boolean holdingBypassKey
     ) {
+        if (!firstHasItem && !secondHasItem) return false;
         return evaluate(firstSlot, InteractionType.SWAP, holdingBypassKey, firstHasItem).denied()
-            || evaluateIncomingItem(firstSlot, InteractionType.SWAP, holdingBypassKey, secondHasItem).denied()
-            || evaluate(secondSlot, InteractionType.SWAP, holdingBypassKey, secondHasItem).denied()
-            || evaluateIncomingItem(secondSlot, InteractionType.SWAP, holdingBypassKey, firstHasItem).denied();
+            || evaluate(secondSlot, InteractionType.SWAP, holdingBypassKey, secondHasItem).denied();
     }
 
     private boolean shouldBlockByConfig(NeoFavoriteItemsConfig config, InteractionType interactionType) {

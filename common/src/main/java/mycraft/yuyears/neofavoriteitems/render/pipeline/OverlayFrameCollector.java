@@ -10,11 +10,8 @@ import mycraft.yuyears.neofavoriteitems.render.SlotRenderTarget;
 import mycraft.yuyears.neofavoriteitems.render.OverlayRenderPhase;
 
 public final class OverlayFrameCollector {
-    private static final Comparator<OverlayDrawCommand> DRAW_ORDER = Comparator
-        .comparingInt(OverlayDrawCommand::zIndex)
-        .thenComparing(OverlayDrawCommand::clipToSlot)
-        .thenComparing(command -> command.texture() == null ? "" : command.texture().toString())
-        .thenComparing(command -> command.type().ordinal());
+    // List.sort is stable. Equal-depth layers must retain the order chosen in the editor.
+    private static final Comparator<OverlayDrawCommand> DRAW_ORDER = Comparator.comparingInt(OverlayDrawCommand::zIndex);
 
     private final List<OverlayDrawCommand> commands = new ArrayList<>();
     public void clear() {

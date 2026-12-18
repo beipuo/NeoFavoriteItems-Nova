@@ -1,7 +1,8 @@
 package mycraft.yuyears.neofavoriteitems.client.ui.layout;
 
-import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.gui.components.AbstractWidget;
+import mycraft.yuyears.neofavoriteitems.client.ui.NfiGraphics;
+import mycraft.yuyears.neofavoriteitems.client.ui.NfiWidget;
+
 
 public final class NfiScrollPanel {
     private final NfiWidgetGroup content;
@@ -11,7 +12,7 @@ public final class NfiScrollPanel {
     private int y;
     private int contentHeight;
     private int scrollOffset;
-    private AbstractWidget focused;
+    private NfiWidget focused;
 
     public NfiScrollPanel(int x, int y, int width, int height, int contentHeight, NfiWidgetGroup content) {
         this.x = x;
@@ -45,7 +46,7 @@ public final class NfiScrollPanel {
         return true;
     }
 
-    public void render(GuiGraphics graphics, int mouseX, int mouseY, float delta) {
+    public void render(NfiGraphics graphics, int mouseX, int mouseY, float delta) {
         graphics.enableScissor(x, y, x + width, y + height);
         content.widgets().forEach(widget -> widget.render(graphics, mouseX, mouseY, delta));
         graphics.disableScissor();
@@ -55,7 +56,7 @@ public final class NfiScrollPanel {
         if (!contains(mouseX, mouseY)) return false;
         var widgets = content.widgets();
         for (int index = widgets.size() - 1; index >= 0; index--) {
-            AbstractWidget widget = widgets.get(index);
+            NfiWidget widget = widgets.get(index);
             if (widget.mouseClicked(mouseX, mouseY, button)) {
                 setFocused(widget);
                 return true;
@@ -73,12 +74,8 @@ public final class NfiScrollPanel {
         return focused != null && focused.mouseDragged(mouseX, mouseY, button, dragX, dragY);
     }
 
-    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
-        return focused != null && focused.keyPressed(keyCode, scanCode, modifiers);
-    }
-
-    public boolean charTyped(char codePoint, int modifiers) {
-        return focused != null && focused.charTyped(codePoint, modifiers);
+    public boolean keyTyped(char character, int keyCode) {
+        return focused != null && focused.keyTyped(character, keyCode);
     }
 
     private int maxScroll() {
@@ -93,7 +90,7 @@ public final class NfiScrollPanel {
         content.setPosition(x, y - scrollOffset);
     }
 
-    private void setFocused(AbstractWidget widget) {
+    private void setFocused(NfiWidget widget) {
         if (focused != null) focused.setFocused(false);
         focused = widget;
         if (focused != null) focused.setFocused(true);

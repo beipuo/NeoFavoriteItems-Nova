@@ -1,0 +1,13 @@
+[
+  {
+    "modid": "neo_favorite_items",
+    "name": "Neo Favorite Items - Nova",
+    "description": "Per-player inventory favorites, interaction protection and layered overlays for Nova Engineering.",
+    "version": "${version}",
+    "mcversion": "1.12.2",
+    "authorList": ["mycraft.yuyears", "beipuo"],
+    "url": "https://github.com/beipuo/NeoFavoriteItems-Nova",
+    "credits": "Port of Neo Favorite Items for Cleanroom",
+    "acceptableRemoteVersions": "*"
+  }
+]

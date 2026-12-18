@@ -1,0 +1,28 @@
+{
+  "required": true,
+  "minVersion": "0.8.5",
+  "compatibilityLevel": "JAVA_25",
+  "package": "mycraft.yuyears.neofavoriteitems.mixin",
+  "refmap": "mixins.neo_favorite_items.refmap.json",
+  "mixins": [
+    "CombinedAccess",
+    "RangedAccess",
+    "InvWrapperMixin",
+    "SlotMixin",
+    "InventoryMixin",
+    "ContainerMixin",
+    "PlayerMixin",
+    "ServerPlayerMixin",
+    "NetHandlerPlayServerMixin"
+  ],
+  "client": [
+    "client.ContainerAccess",
+    "client.RenderItemMixin",
+    "client.GuiContainerMixin",
+    "client.GuiContainerCreativeMixin",
+    "client.PlayerControllerMixin",
+    "client.MinecraftMixin",
+    "client.GuiIngameMixin"
+  ],
+  "injectors": { "defaultRequire": 1 }
+}

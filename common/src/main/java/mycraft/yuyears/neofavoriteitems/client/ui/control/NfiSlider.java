@@ -1,18 +1,20 @@
 package mycraft.yuyears.neofavoriteitems.client.ui.control;
 
+import org.lwjgl.input.Keyboard;
+import mycraft.yuyears.neofavoriteitems.client.ui.NfiGraphics;
+import mycraft.yuyears.neofavoriteitems.client.ui.NfiWidget;
+
 import java.util.function.Function;
 import mycraft.yuyears.neofavoriteitems.client.ui.NfiUiRenderer;
 import mycraft.yuyears.neofavoriteitems.client.ui.binding.NfiValueBinding;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.gui.components.AbstractSliderButton;
-import net.minecraft.network.chat.Component;
 
-public class NfiSlider extends AbstractSliderButton {
+public class NfiSlider extends NfiWidget {
+    protected double value;
     private final double minimum;
     private final double maximum;
     private final NfiValueBinding<Double> binding;
-    private final Function<Double, Component> messageFactory;
+    private final Function<Double, String> messageFactory;
 
     public NfiSlider(
         int x,
@@ -22,9 +24,10 @@ public class NfiSlider extends AbstractSliderButton {
         double minimum,
         double maximum,
         NfiValueBinding<Double> binding,
-        Function<Double, Component> messageFactory
+        Function<Double, String> messageFactory
     ) {
-        super(x, y, width, height, Component.empty(), normalize(binding.get(), minimum, maximum));
+        super(x, y, width, height, "");
+        this.value = normalize(binding.get(), minimum, maximum);
         this.minimum = minimum;
         this.maximum = maximum;
         this.binding = binding;
@@ -33,24 +36,41 @@ public class NfiSlider extends AbstractSliderButton {
     }
 
     @Override
-    protected void updateMessage() {
+    public void onClick(double x, double y) {
+        value = Math.clamp((x - getX() - 5) / Math.max(1, getWidth() - 10), 0.0, 1.0);
+        binding.set(currentValue());
+        updateMessage();
+    }
+
+    @Override
+    public boolean mouseDragged(double x, double y, int button, double dx, double dy) {
+        if (button != 0) return false;
+        onClick(x, y);
+        return true;
+    }
+
+    @Override
+    public boolean keyTyped(char c, int key) {
+        if (key != Keyboard.KEY_LEFT && key != Keyboard.KEY_RIGHT) return false;
+        value = Math.clamp(value + (key == Keyboard.KEY_LEFT ? -0.01 : 0.01), 0.0, 1.0);
+        binding.set(currentValue());
+        updateMessage();
+        return true;
+    }
+
+    private void updateMessage() {
         if (messageFactory != null) {
             setMessage(messageFactory.apply(currentValue()));
         }
     }
 
     @Override
-    protected void applyValue() {
-        binding.set(currentValue());
-    }
-
-    @Override
-    public void renderWidget(GuiGraphics graphics, int mouseX, int mouseY, float delta) {
+    public void renderWidget(NfiGraphics graphics, int mouseX, int mouseY, float delta) {
         NfiUiRenderer.slider(graphics, getX(), getY(), getWidth(), getHeight(), value, isHoveredOrFocused(), active);
-        var font = Minecraft.getInstance().font;
+        var fontRenderer = Minecraft.getMinecraft().fontRenderer;
         graphics.enableScissor(getX() + 2, getY(), getX() + getWidth() - 2, getY() + getHeight());
-        NfiUiRenderer.centeredText(graphics, font, getMessage(), getX() + getWidth() / 2,
-            getY() + (getHeight() - font.lineHeight) / 2 + 1, NfiUiRenderer.controlTextColor(active));
+        NfiUiRenderer.centeredText(graphics, fontRenderer, getMessage(), getX() + getWidth() / 2,
+            getY() + (getHeight() - fontRenderer.FONT_HEIGHT) / 2 + 1, NfiUiRenderer.controlTextColor(active));
         graphics.disableScissor();
     }
 

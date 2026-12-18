@@ -6,20 +6,21 @@ import java.util.Set;
 import java.util.TreeSet;
 import mycraft.yuyears.neofavoriteitems.FavoritesManager;
 import mycraft.yuyears.neofavoriteitems.integration.SlotMappingService;
-import net.minecraft.world.inventory.ClickType;
-import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.Container;
-import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.inventory.ClickType;
+import net.minecraft.entity.player.EntityPlayerMP;
+import net.minecraft.inventory.IInventory;
+import net.minecraft.entity.player.InventoryPlayer;
 
 public final class InventorySortingCompatService {
     private InventorySortingCompatService() {}
 
-    public static int[] augmentLockedSlots(Container container, int startInclusive, int endExclusive, int[] lockedSlots) {
-        if (!(container instanceof Inventory inventory) || inventory.player == null) {
+    public static int[] augmentLockedSlots(IInventory container, int startInclusive, int endExclusive, int[] lockedSlots) {
+        if (!(container instanceof InventoryPlayer inventory) || inventory.player == null) {
             return lockedSlots;
         }
 
-        FavoritesManager.getStateService().setPlayer(inventory.player.getUUID());
+        if (inventory.player.world.isRemote) FavoritesManager.getStateService().useClientState();
+        else FavoritesManager.getStateService().setPlayer(inventory.player.getUniqueID());
         return mergeLockedSlots(
             FavoritesManager.getStateService().getFavoriteSlots(),
             startInclusive,
@@ -28,12 +29,13 @@ public final class InventorySortingCompatService {
         );
     }
 
-    public static int[] favoriteSlotsForPlayerSort(Inventory inventory, int startInclusive, int endExclusive) {
+    public static int[] favoriteSlotsForPlayerSort(InventoryPlayer inventory, int startInclusive, int endExclusive) {
         if (inventory == null || inventory.player == null) {
             return new int[0];
         }
 
-        FavoritesManager.getStateService().setPlayer(inventory.player.getUUID());
+        if (inventory.player.world.isRemote) FavoritesManager.getStateService().useClientState();
+        else FavoritesManager.getStateService().setPlayer(inventory.player.getUniqueID());
         int[] favoriteLocks = mergeLockedSlots(
             FavoritesManager.getStateService().getFavoriteSlots(),
             startInclusive,
@@ -43,21 +45,22 @@ public final class InventorySortingCompatService {
         return favoriteLocks == null ? new int[0] : favoriteLocks;
     }
 
-    public static boolean applyHotbarSwapFavoriteState(Inventory inventory, int slot1, int slot2) {
+    public static boolean applyHotbarSwapFavoriteState(InventoryPlayer inventory, int slot1, int slot2) {
         if (inventory == null || inventory.player == null) {
             return false;
         }
-        if (!isQuarkHotbarSwapSlotPair(slot1, slot2)) {
+        if (!isHotbarRowPair(slot1, slot2)) {
             return false;
         }
 
-        FavoritesManager.getStateService().setPlayer(inventory.player.getUUID());
+        if (inventory.player.world.isRemote) FavoritesManager.getStateService().useClientState();
+        else FavoritesManager.getStateService().setPlayer(inventory.player.getUniqueID());
         if (!swapFavoriteState(slot1, slot2)) {
             return false;
         }
 
-        if (inventory.player instanceof ServerPlayer serverPlayer) {
-            ServerFavoriteService.markFavoriteStateChanged(serverPlayer, "quark_hotbar_swap");
+        if (inventory.player instanceof EntityPlayerMP serverPlayer) {
+            ServerFavoriteService.markFavoriteStateChanged(serverPlayer, "hotbar row swap");
         }
         return true;
     }
@@ -81,7 +84,7 @@ public final class InventorySortingCompatService {
         return true;
     }
 
-    static boolean isQuarkHotbarSwapSlotPair(int slot1, int slot2) {
+    public static boolean isHotbarRowPair(int slot1, int slot2) {
         return slot1 >= 0
             && slot1 < 9
             && slot2 >= 9

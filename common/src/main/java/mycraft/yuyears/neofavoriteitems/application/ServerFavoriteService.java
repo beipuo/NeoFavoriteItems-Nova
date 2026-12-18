@@ -1,1347 +1,249 @@
 package mycraft.yuyears.neofavoriteitems.application;
 
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import mycraft.yuyears.neofavoriteitems.ConfigManager;
 import mycraft.yuyears.neofavoriteitems.DebugLogger;
 import mycraft.yuyears.neofavoriteitems.FavoritesManager;
-import mycraft.yuyears.neofavoriteitems.domain.InteractionDecision;
-import mycraft.yuyears.neofavoriteitems.domain.InteractionType;
-import mycraft.yuyears.neofavoriteitems.integration.SlotMappingService;
+import mycraft.yuyears.neofavoriteitems.domain.LogicalSlotIndex;
+import mycraft.yuyears.neofavoriteitems.network.FavoriteNetwork;
 import mycraft.yuyears.neofavoriteitems.persistence.DataPersistenceManager;
-import net.minecraft.world.InteractionHand;
-import net.minecraft.world.entity.EquipmentSlot;
-import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.entity.player.Inventory;
-import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.inventory.AbstractContainerMenu;
-import net.minecraft.world.inventory.ClickType;
-import net.minecraft.world.inventory.Slot;
-import net.minecraft.world.item.Equipable;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.level.GameRules;
+import net.minecraft.entity.player.EntityPlayer;
+import net.minecraft.entity.player.EntityPlayerMP;
+import net.minecraft.entity.player.InventoryPlayer;
+import net.minecraft.item.ItemStack;
+import net.minecraftforge.common.util.FakePlayer;
 
-import java.util.Set;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Map;
-import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.function.Consumer;
-import java.util.function.IntPredicate;
-import java.lang.reflect.Field;
-import java.lang.reflect.Method;
-
+/** A session belongs to a negotiated connection. Unmodded and fake players stay vanilla. */
 public final class ServerFavoriteService {
-    private static final Map<UUID, Long> revisionsByPlayer = new ConcurrentHashMap<>();
-    private static final Map<UUID, Boolean> bypassStateByPlayer = new ConcurrentHashMap<>();
-    private static final Map<UUID, InstantSwapTransaction> instantSwapTransactionsByPlayer = new ConcurrentHashMap<>();
-    private static final Map<UUID, Long> correctionSyncTicksByPlayer = new ConcurrentHashMap<>();
-    private static Consumer<ServerPlayer> correctionSyncSender = player -> {};
+    private static final Map<UUID, Session> SESSIONS = new ConcurrentHashMap<>();
+    private static final FavoritesManager FAVORITES = FavoritesManager.getInstance();
+
+    private static final class Session {
+        long revision;
+        long correctedAt = Long.MIN_VALUE;
+        boolean bypass;
+    }
 
     private ServerFavoriteService() {}
 
-    public static ToggleResult toggleFavorite(ServerPlayer player, int inventoryIndex) {
-        var logicalSlot = SlotMappingService.fromPlayerInventoryIndex(inventoryIndex);
-        if (logicalSlot.isEmpty()) {
-            DebugLogger.debug("Server rejected toggle: player={} inventoryIndex={} reason=invalid_index", player.getName().getString(), inventoryIndex);
-            return ToggleResult.rejected();
-        }
-
-        FavoritesManager.getStateService().setPlayer(player.getUUID());
-        FavoritesManager favoritesManager = FavoritesManager.getInstance();
-        boolean isFavorite = favoritesManager.isSlotFavorite(logicalSlot.get());
-        boolean hasItem = !player.getInventory().getItem(inventoryIndex).isEmpty();
-        if (!FavoriteLockRules.canToggleFavorite(isFavorite, hasItem, ConfigManager.getInstance().getConfig())) {
-            DebugLogger.debug("Server rejected toggle: player={} inventoryIndex={} reason=empty_slot", player.getName().getString(), inventoryIndex);
-            return ToggleResult.rejected();
-        }
-
-        favoritesManager.toggleSlotFavorite(logicalSlot.get());
-        DataPersistenceManager.getInstance().cacheData(player.getUUID());
-        boolean nowFavorite = favoritesManager.isSlotFavorite(logicalSlot.get());
-        long revision = nextRevision(player);
-        DebugLogger.debug(
-            "Server toggled favorite: player={} inventoryIndex={} nowLocked={} revision={}",
-            player.getName().getString(),
-            inventoryIndex,
-            nowFavorite,
-            revision
-        );
-        return ToggleResult.accepted(inventoryIndex, nowFavorite, revision, favoritesManager.getFavoriteSlots());
+    public static void login(EntityPlayerMP player) {
+        if (player instanceof FakePlayer || !FavoriteNetwork.supports(player)) return;
+        UUID id = player.getUniqueID();
+        Session session = SESSIONS.computeIfAbsent(id, ignored -> new Session());
+        FAVORITES.setPlayer(id);
+        DataPersistenceManager.getInstance().loadData(id);
+        FavoriteNetwork.sendFull(player);
+        FavoriteNetwork.sendRules(player);
     }
 
-    public static Set<Integer> getFavoritesFor(ServerPlayer player) {
-        FavoritesManager.getStateService().setPlayer(player.getUUID());
-        return FavoritesManager.getStateService().getFavoriteSlots();
+    public static void logout(EntityPlayerMP player) {
+        UUID id = player.getUniqueID();
+        if (player instanceof FakePlayer || SESSIONS.remove(id) == null) return;
+        FAVORITES.setPlayer(id);
+        DataPersistenceManager.getInstance().saveData(id);
+        FAVORITES.removePlayer(id);
+        FAVORITES.clearPlayer();
+        FavoriteMovement.clear(player);
     }
 
-    public static long currentRevision(ServerPlayer player) {
-        return revisionsByPlayer.getOrDefault(player.getUUID(), 0L);
+    public static void stop() {
+        for (UUID player : SESSIONS.keySet()) FAVORITES.removePlayer(player);
+        SESSIONS.clear();
     }
 
-    public static long markFavoriteStateChanged(ServerPlayer player, String reason) {
-        if (player == null) {
-            return -1L;
-        }
-
-        FavoritesManager.getStateService().setPlayer(player.getUUID());
-        DataPersistenceManager.getInstance().cacheData(player.getUUID());
-        long revision = nextRevision(player);
-        DebugLogger.debug(
-            "Server marked favorite state changed: player={} reason={} revision={}",
-            player.getName().getString(),
-            reason,
-            revision
-        );
-        return revision;
+    public static boolean active(EntityPlayer player) {
+        return player instanceof EntityPlayerMP && !(player instanceof FakePlayer)
+            && SESSIONS.containsKey(player.getUniqueID());
     }
 
-    public static void resetRevision(ServerPlayer player) {
-        revisionsByPlayer.put(player.getUUID(), 0L);
-        bypassStateByPlayer.put(player.getUUID(), false);
-        correctionSyncTicksByPlayer.remove(player.getUUID());
-    }
-
-    public static void setCorrectionSyncSender(Consumer<ServerPlayer> sender) {
-        correctionSyncSender = sender == null ? player -> {} : sender;
-    }
-
-    public static void updateBypassState(ServerPlayer player, boolean held) {
-        bypassStateByPlayer.put(player.getUUID(), held);
-        DebugLogger.debug("Server updated bypass key state: player={} held={}", player.getName().getString(), held);
-    }
-
-    public static void clearPlayerState(Player player) {
-        revisionsByPlayer.remove(player.getUUID());
-        bypassStateByPlayer.remove(player.getUUID());
-        instantSwapTransactionsByPlayer.remove(player.getUUID());
-        correctionSyncTicksByPlayer.remove(player.getUUID());
-    }
-
-    public static void runWithInventoryGuardsBypassed(Player player, Runnable action) {
-        if (player == null || action == null) {
+    public static void toggleFavorite(EntityPlayerMP player, int index) {
+        Session session = SESSIONS.get(player.getUniqueID());
+        if (session == null) return;
+        FAVORITES.setPlayer(player.getUniqueID());
+        if (!LogicalSlotIndex.isValid(index) || !player.isEntityAlive() || player.isSpectator()
+            || !FavoriteLockRules.canToggleFavorite(FAVORITES.isSlotFavorite(index),
+                !player.inventory.getStackInSlot(index).isEmpty(), ConfigManager.getInstance().getConfig())) {
+            FavoriteNetwork.sendFull(player);
             return;
         }
+        FAVORITES.toggleSlotFavorite(index);
+        DataPersistenceManager.getInstance().cacheData(player.getUniqueID());
+        FavoriteNetwork.sendChange(player, index, FAVORITES.isSlotFavorite(index), ++session.revision);
+    }
 
-        beginInventoryGuardBypass(player.getUUID());
+    public static long currentRevision(EntityPlayerMP player) {
+        Session session = SESSIONS.get(player.getUniqueID());
+        return session == null ? 0 : session.revision;
+    }
+
+    public static Set<Integer> getFavoritesFor(EntityPlayerMP player) {
+        FAVORITES.setPlayer(player.getUniqueID());
+        return FAVORITES.getFavoriteSlots();
+    }
+
+    public static void markFavoriteStateChanged(EntityPlayer player, String reason) {
+        if (!(player instanceof EntityPlayerMP serverPlayer)) return;
+        Session session = SESSIONS.get(serverPlayer.getUniqueID());
+        if (session == null) return;
+        FAVORITES.setPlayer(serverPlayer.getUniqueID());
+        DataPersistenceManager.getInstance().cacheData(serverPlayer.getUniqueID());
+        ++session.revision;
+        DebugLogger.debug("Favorite state changed: player={} reason={} revision={}",
+            serverPlayer.getName(), reason, session.revision);
+        FavoriteNetwork.sendFull(serverPlayer);
+    }
+
+    public static void updateBypassState(EntityPlayerMP player, boolean held) {
+        Session session = SESSIONS.get(player.getUniqueID());
+        if (session != null) session.bypass = held;
+    }
+
+    public static boolean bypassHeld(EntityPlayer player) {
+        Session session = player instanceof EntityPlayerMP ? SESSIONS.get(player.getUniqueID()) : null;
+        return session != null && session.bypass;
+    }
+
+    public static void correct(EntityPlayerMP player) {
+        Session session = SESSIONS.get(player.getUniqueID());
+        if (session == null || session.correctedAt == player.world.getTotalWorldTime()) return;
+        session.correctedAt = player.world.getTotalWorldTime();
+        player.sendContainerToPlayer(player.openContainer);
+        if (player.openContainer != player.inventoryContainer) player.sendContainerToPlayer(player.inventoryContainer);
+        FavoriteNetwork.sendFull(player);
+    }
+
+    public static void tick(EntityPlayerMP player) {
+        if (!active(player) || !player.isEntityAlive()) return;
+        if (player.inventory.getItemStack().isEmpty()) FavoriteMovement.clear(player);
+        if (FavoriteLockRules.canKeepEmptySlotLocked(ConfigManager.getInstance().getConfig())) return;
+        if (FavoriteMovement.unlockEmpty(player)) markFavoriteStateChanged(player, "empty");
+    }
+
+    public static void runWithInventoryGuardsBypassed(EntityPlayer player, Runnable action) {
+        UUID id = player.getUniqueID();
+        ScopedPlayerOperationService.beginInventoryGuardBypass(id);
         try {
             action.run();
         } finally {
-            endInventoryGuardBypass(player.getUUID());
+            ScopedPlayerOperationService.endInventoryGuardBypass(id);
         }
     }
 
-    public static boolean prepareInstantSwap(
-        ServerPlayer player,
-        InstantSwapCompatService.Operation operation,
-        int containerId,
-        int targetMenuSlot,
-        int hotbarIndex,
-        int auxiliaryMenuSlot
-    ) {
-        if (player == null
-            || !player.isAlive()
-            || player.isSpectator()
-            || operation == null
-            || player.containerMenu.containerId != containerId
-            || targetMenuSlot < 0
-            || targetMenuSlot >= player.containerMenu.slots.size()
-            || hotbarIndex < 0
-            || hotbarIndex > 8) {
-            return false;
-        }
-
-        AbstractContainerMenu menu = player.containerMenu;
-        Slot targetSlot = menu.slots.get(targetMenuSlot);
-        int targetInventoryIndex = resolvePlayerInventoryIndex(targetSlot, player);
-        if (targetInventoryIndex >= 0
-            && !InstantSwapCompatService.isHotbarMainInventoryPair(targetInventoryIndex, hotbarIndex)) {
-            return false;
-        }
-        Slot hotbarSlot = findPlayerInventoryMenuSlot(menu, player, hotbarIndex);
-        if (hotbarSlot == null || hotbarSlot.index == targetMenuSlot) {
-            return false;
-        }
-
-        int auxiliaryInventoryIndex = -1;
-        if (operation == InstantSwapCompatService.Operation.PICKUP_EXCHANGE
-            && (!menu.getCarried().isEmpty()
-                || hotbarIndex != player.getInventory().selected
-                || (!targetSlot.hasItem() && !hotbarSlot.hasItem()))) {
-            return false;
-        }
-        if (operation == InstantSwapCompatService.Operation.HOTBAR_STASH) {
-            if (!menu.getCarried().isEmpty()
-                || hotbarIndex != player.getInventory().selected
-                || auxiliaryMenuSlot < 0
-                || auxiliaryMenuSlot >= menu.slots.size()) {
-                return false;
-            }
-            Slot emptySlot = menu.slots.get(auxiliaryMenuSlot);
-            auxiliaryInventoryIndex = resolvePlayerInventoryIndex(emptySlot, player);
-            if (auxiliaryInventoryIndex < 0
-                || auxiliaryInventoryIndex > 8
-                || auxiliaryInventoryIndex == hotbarIndex
-                || emptySlot.hasItem()
-                || !targetSlot.hasItem()
-                || !hotbarSlot.hasItem()) {
-                return false;
-            }
-        }
-
-        var plan = InstantSwapCompatService.createPlan(
-            operation,
-            targetMenuSlot,
-            targetInventoryIndex,
-            hotbarSlot.index,
-            hotbarIndex,
-            auxiliaryMenuSlot,
-            auxiliaryInventoryIndex,
-            targetSlot.hasItem(),
-            hotbarSlot.hasItem()
-        ).orElse(null);
-        if (plan == null) {
-            return false;
-        }
-        int[] favoriteCycle = plan.favoriteCycle().stream().mapToInt(Integer::intValue).toArray();
-        FavoritesManager.getStateService().setPlayer(player.getUUID());
-        if (!InstantSwapCompatService.containsFavoriteSlot(
-            FavoritesManager.getStateService().getFavoriteSlots(),
-            favoriteCycle
-        )) {
-            return false;
-        }
-        instantSwapTransactionsByPlayer.put(
-            player.getUUID(),
-            new InstantSwapTransaction(menu, plan, favoriteCycle, player.level().getGameTime() + 5L)
-        );
-        return true;
-    }
-
-    public static boolean beginAuthorizedInstantSwapClick(
-        AbstractContainerMenu menu,
-        Player player,
-        int slotId,
-        int button,
-        ClickType clickType
-    ) {
-        if (!(player instanceof ServerPlayer)) {
-            return false;
-        }
-        InstantSwapTransaction transaction = instantSwapTransactionsByPlayer.get(player.getUUID());
-        if (transaction == null
-            || transaction.completed
-            || transaction.activeClick
-            || transaction.containerId != menu.containerId
-            || transaction.expiresAt < player.level().getGameTime()
-            || !transaction.nextClick().matches(slotId, button, clickType)) {
-            if (transaction != null && transaction.expiresAt < player.level().getGameTime()) {
-                instantSwapTransactionsByPlayer.remove(player.getUUID(), transaction);
-            }
-            return false;
-        }
-
-        transaction.activeClick = true;
-        transaction.nextClick++;
-        return true;
-    }
-
-    public static void finishAuthorizedInstantSwapClick(Player player) {
-        if (!(player instanceof ServerPlayer serverPlayer)) {
+    /** Called specifically around the vanilla death drop, after the vanishing curse has run. */
+    public static void dropOnDeath(InventoryPlayer inventory, Runnable drop) {
+        if (!active(inventory.player) || !ConfigManager.getInstance().getConfig().deathBehavior.preserveLockedSlotContents) {
+            drop.run();
             return;
         }
-        InstantSwapTransaction transaction = instantSwapTransactionsByPlayer.get(player.getUUID());
-        if (transaction == null || !transaction.activeClick) {
-            return;
-        }
-        transaction.activeClick = false;
-        if (transaction.nextClick == transaction.clicks.size()
-            && transaction.contentFollowsCycle(serverPlayer.containerMenu)) {
-            applyInstantSwapFavoriteCycle(serverPlayer, transaction.favoriteCycle);
-            transaction.completed = true;
-        }
-    }
-
-    public static boolean completeInstantSwap(ServerPlayer player) {
-        InstantSwapTransaction transaction = instantSwapTransactionsByPlayer.remove(player.getUUID());
-        return transaction != null && transaction.completed;
-    }
-
-    public static boolean executeInstantSwap(
-        ServerPlayer player,
-        InstantSwapCompatService.Operation operation,
-        int containerId,
-        int targetMenuSlot,
-        int hotbarIndex,
-        int auxiliaryMenuSlot
-    ) {
-        if (!prepareInstantSwap(player, operation, containerId, targetMenuSlot, hotbarIndex, auxiliaryMenuSlot)) {
-            DebugLogger.debug(
-                "Server rejected Su's Instant Swap execution: player={} operation={} target={} hotbar={}",
-                player == null ? "null" : player.getName().getString(),
-                operation,
-                targetMenuSlot,
-                hotbarIndex
-            );
-            return false;
-        }
-        InstantSwapTransaction transaction = instantSwapTransactionsByPlayer.remove(player.getUUID());
-        if (transaction == null) {
-            return false;
-        }
-        beginInventoryGuardBypass(player.getUUID());
-        try {
-            for (InstantSwapCompatService.PlannedClick click : transaction.clicks) {
-                transaction.menu.clicked(click.slotId(), click.button(), click.clickType(), player);
-            }
-        } finally {
-            endInventoryGuardBypass(player.getUUID());
-        }
-        if (!transaction.contentFollowsCycle(transaction.menu)) {
-            DebugLogger.debug(
-                "Server rejected Su's Instant Swap result: player={} operation={} target={} hotbar={}",
-                player.getName().getString(),
-                operation,
-                targetMenuSlot,
-                hotbarIndex
-            );
-            return false;
-        }
-        applyInstantSwapFavoriteCycle(player, transaction.favoriteCycle);
-        // Direct server-side menu clicks do not guarantee an immediate client slot update.
-        player.containerMenu.broadcastChanges();
-        DebugLogger.debug(
-            "Server completed Su's Instant Swap: player={} operation={} target={} hotbar={}",
-            player.getName().getString(),
-            operation,
-            targetMenuSlot,
-            hotbarIndex
-        );
-        return true;
-    }
-
-    public static boolean moveCreativeFavoritePairs(ServerPlayer player, int[] slotPairs) {
-        if (player == null
-            || !player.isAlive()
-            || player.isSpectator()
-            || !player.getAbilities().instabuild
-            || !InstantSwapCompatService.areHotbarMainInventoryPairs(slotPairs)) {
-            return false;
-        }
-        FavoritesManager.getStateService().setPlayer(player.getUUID());
-        Set<Integer> currentFavorites = FavoritesManager.getStateService().getFavoriteSlots();
-        Set<Integer> movedFavorites = InstantSwapCompatService.moveFavoritePairs(currentFavorites, slotPairs);
-        if (currentFavorites.equals(movedFavorites)) {
-            return false;
-        }
-        FavoritesManager favoritesManager = FavoritesManager.getInstance();
-        for (int inventoryIndex : slotPairs) {
-            favoritesManager.setSlotFavorite(inventoryIndex, movedFavorites.contains(inventoryIndex));
-        }
-        markFavoriteStateChanged(player, "creative_instant_swap");
-        return true;
-    }
-
-    public static boolean executeCreativeSwapPairs(ServerPlayer player, int[] slotPairs) {
-        if (player == null
-            || !player.isAlive()
-            || player.isSpectator()
-            || !player.getAbilities().instabuild
-            || !InstantSwapCompatService.areHotbarMainInventoryPairs(slotPairs)) {
-            return false;
-        }
-        FavoritesManager.getStateService().setPlayer(player.getUUID());
-        Set<Integer> currentFavorites = FavoritesManager.getStateService().getFavoriteSlots();
-        Set<Integer> movedFavorites = InstantSwapCompatService.moveFavoritePairs(currentFavorites, slotPairs);
-        runWithInventoryGuardsBypassed(player, () -> {
-            for (int i = 0; i < slotPairs.length; i += 2) {
-                int first = slotPairs[i];
-                int second = slotPairs[i + 1];
-                ItemStack firstStack = player.getInventory().getItem(first).copy();
-                ItemStack secondStack = player.getInventory().getItem(second).copy();
-                player.getInventory().setItem(first, secondStack);
-                player.getInventory().setItem(second, firstStack);
-            }
-        });
-        FavoritesManager favoritesManager = FavoritesManager.getInstance();
-        for (int inventoryIndex : slotPairs) {
-            favoritesManager.setSlotFavorite(inventoryIndex, movedFavorites.contains(inventoryIndex));
-        }
-        markFavoriteStateChanged(player, "creative_instant_swap");
-        player.inventoryMenu.broadcastChanges();
-        return true;
-    }
-
-    public static boolean executeHotbarRowSwap(ServerPlayer player, int rowIndex, int columnMask) {
-        HotbarRowSwapCompatService.RowSwapPlan plan = HotbarRowSwapCompatService
-            .createPlan(rowIndex, columnMask)
-            .orElse(null);
-        if (player == null
-            || !player.isAlive()
-            || player.isSpectator()
-            || plan == null
-            || player.containerMenu != player.inventoryMenu
-            || !player.inventoryMenu.getCarried().isEmpty()) {
-            return false;
-        }
-
-        int[] slotPairs = plan.slotPairs();
-        FavoritesManager.getStateService().setPlayer(player.getUUID());
-        Set<Integer> currentFavorites = FavoritesManager.getStateService().getFavoriteSlots();
-        Set<Integer> movedFavorites = FavoriteSlotTransferHelper.movePairs(currentFavorites, slotPairs);
-
-        runWithInventoryGuardsBypassed(player, () -> {
-            for (int i = 0; i < slotPairs.length; i += 2) {
-                int first = slotPairs[i];
-                int second = slotPairs[i + 1];
-                ItemStack firstStack = player.getInventory().getItem(first).copy();
-                ItemStack secondStack = player.getInventory().getItem(second).copy();
-                player.getInventory().setItem(first, secondStack);
-                player.getInventory().setItem(second, firstStack);
-            }
-        });
-
-        if (!currentFavorites.equals(movedFavorites)) {
-            FavoritesManager favoritesManager = FavoritesManager.getInstance();
-            for (int inventoryIndex : slotPairs) {
-                favoritesManager.setSlotFavorite(inventoryIndex, movedFavorites.contains(inventoryIndex));
-            }
-            markFavoriteStateChanged(player, "hotbar_swapper_row_swap");
-        }
-        player.inventoryMenu.broadcastChanges();
-        return true;
-    }
-
-    public static void beginRespawnInventoryRestoreBypass(Player newPlayer, boolean keepEverything) {
-        if (shouldBypassRespawnInventoryRestore(newPlayer, keepEverything)) {
-            beginInventoryGuardBypass(newPlayer.getUUID());
-            DebugLogger.debug(
-                "Server began respawn inventory restore bypass: player={} keepEverything={} keepInventory={} preserveLockedSlotContents={}",
-                newPlayer.getName().getString(),
-                keepEverything,
-                newPlayer.level().getGameRules().getBoolean(GameRules.RULE_KEEPINVENTORY),
-                ConfigManager.getInstance().getConfig().deathBehavior.preserveLockedSlotContents
-            );
-        }
-    }
-
-    public static void endRespawnInventoryRestoreBypass(Player newPlayer, boolean keepEverything) {
-        if (shouldBypassRespawnInventoryRestore(newPlayer, keepEverything)) {
-            endInventoryGuardBypass(newPlayer.getUUID());
-            DebugLogger.debug(
-                "Server ended respawn inventory restore bypass: player={} keepEverything={} keepInventory={} preserveLockedSlotContents={}",
-                newPlayer.getName().getString(),
-                keepEverything,
-                newPlayer.level().getGameRules().getBoolean(GameRules.RULE_KEEPINVENTORY),
-                ConfigManager.getInstance().getConfig().deathBehavior.preserveLockedSlotContents
-            );
-        }
-    }
-
-    public static boolean shouldBypassRespawnInventoryRestore(Player player, boolean keepEverything) {
-        return player != null
-            && shouldBypassRespawnInventoryRestore(
-                player.level().isClientSide(),
-                keepEverything,
-                player.level().getGameRules().getBoolean(GameRules.RULE_KEEPINVENTORY),
-                ConfigManager.getInstance().getConfig().deathBehavior.preserveLockedSlotContents
-            );
-    }
-
-    public static void beginDeathDropPreservation(Player player) {
-        if (shouldPreserveLockedSlotContentsAfterDeath(player)) {
-            beginDeathDropPreservation(player.getUUID());
-            DebugLogger.debug(
-                "Server began death drop preservation: player={}",
-                player.getName().getString()
-            );
-        }
-    }
-
-    public static void endDeathDropPreservation(Player player) {
-        if (shouldPreserveLockedSlotContentsAfterDeath(player)) {
-            endDeathDropPreservation(player.getUUID());
-            DebugLogger.debug(
-                "Server ended death drop preservation: player={}",
-                player.getName().getString()
-            );
-        }
-    }
-
-    public static boolean shouldPreserveInventorySlotOnDeath(Inventory inventory, int inventoryIndex) {
-        if (!isServerPlayerInventoryIndex(inventory, inventoryIndex)
-            || inventory.getItem(inventoryIndex).isEmpty()
-            || !isDeathDropPreservationActive(inventory.player)) {
-            return false;
-        }
-
-        FavoritesManager.getInstance().setPlayer(inventory.player.getUUID());
-        return SlotMappingService.fromPlayerInventoryIndex(inventoryIndex)
-            .map(FavoritesManager.getInstance()::isSlotFavorite)
-            .orElse(false);
-    }
-
-    public static void restorePreservedLockedSlotsAfterDeath(Player originalPlayer, Player newPlayer) {
-        if (originalPlayer == null || newPlayer == null || newPlayer.level().isClientSide()) {
-            return;
-        }
-
-        FavoritesManager.getStateService().setPlayer(newPlayer.getUUID());
-        Set<Integer> favoriteSlots = FavoritesManager.getStateService().getFavoriteSlots();
-        runWithInventoryGuardsBypassed(newPlayer, () -> {
-            Inventory originalInventory = originalPlayer.getInventory();
-            Inventory newInventory = newPlayer.getInventory();
-            for (int inventoryIndex : favoriteSlots) {
-                if (!SlotMappingService.isPlayerInventoryIndex(inventoryIndex)) {
-                    continue;
-                }
-                ItemStack originalStack = originalInventory.getItem(inventoryIndex);
-                if (!originalStack.isEmpty()) {
-                    newInventory.setItem(inventoryIndex, originalStack.copy());
-                }
-            }
-        });
-        DebugLogger.debug(
-            "Server restored preserved locked death slots: player={} slots={}",
-            newPlayer.getName().getString(),
-            favoriteSlots
-        );
-    }
-
-    public static boolean shouldPreserveLockedSlotContentsAfterDeath(Player player) {
-        return player != null
-            && !player.level().isClientSide()
-            && ConfigManager.getInstance().getConfig().deathBehavior.preserveLockedSlotContents;
-    }
-
-    public static boolean shouldCancelMenuClick(AbstractContainerMenu menu, Player player, int slotId, int button, ClickType clickType) {
-        if (player == null || slotId < 0 || slotId >= menu.slots.size()) {
-            return false;
-        }
-        if (isInventoryGuardBypassed(player)) {
-            return false;
-        }
-        Slot slot = menu.slots.get(slotId);
-        int inventoryIndex = resolvePlayerInventoryIndex(slot, player);
-        if (clickType == ClickType.SWAP && shouldCancelSwap(player, inventoryIndex, button, slot.hasItem())) {
-            DebugLogger.debug(
-                "Server canceled menu swap: player={} inventoryIndex={} slotId={} button={}",
-                player.getName().getString(),
-                inventoryIndex,
-                slotId,
-                button
-            );
-            return rejectAndRequestCorrectionSync(player);
-        }
-        if (isSophisticatedStorageNonPlayerSlot(menu, slotId) || inventoryIndex < 0) {
-            return false;
-        }
-
-        FavoritesManager.getInstance().setPlayer(player.getUUID());
-        if (clickType == ClickType.QUICK_MOVE && shouldCancelQuickMoveTarget(player, slot.getItem())) {
-            DebugLogger.debug(
-                "Server canceled quick move into locked target: player={} sourceInventoryIndex={} slotId={}",
-                player.getName().getString(),
-                inventoryIndex,
-                slotId
-            );
-            return rejectAndRequestCorrectionSync(player);
-        }
-
-        var decision = evaluateExistingItem(player, inventoryIndex, toInteractionType(clickType), slot.hasItem());
-        if (decision.denied()) {
-            DebugLogger.debug(
-                "Server canceled menu click: player={} inventoryIndex={} slotId={} clickType={} button={}",
-                player.getName().getString(),
-                inventoryIndex,
-                slotId,
-                clickType,
-                button
-            );
-            return rejectAndRequestCorrectionSync(player);
-        }
-        return false;
-    }
-
-    public static boolean shouldCancelOffhandSwap(Player player) {
-        if (player == null || player.level().isClientSide()) {
-            return false;
-        }
-        boolean denied = shouldCancelSwap(
-            player,
-            player.getInventory().selected,
-            40,
-            !player.getInventory().getItem(player.getInventory().selected).isEmpty()
-        );
-        return denied && rejectAndRequestCorrectionSync(player);
-    }
-
-    public static boolean shouldCancelCreativeSlotSet(ServerPlayer player, int menuSlot, ItemStack newStack) {
-        if (player == null
-            || !player.getAbilities().instabuild
-            || menuSlot < 0
-            || menuSlot >= player.inventoryMenu.slots.size()) {
-            return false;
-        }
-        Slot slot = player.inventoryMenu.getSlot(menuSlot);
-        ItemStack currentStack = slot.getItem();
-        if (ItemStack.matches(currentStack, newStack) && currentStack.getCount() == newStack.getCount()) {
-            return false;
-        }
-        boolean denied = !currentStack.isEmpty() && shouldPreventSlotPickup(slot, player)
-            || newStack != null && !newStack.isEmpty() && shouldPreventSlotPlace(slot, player, newStack);
-        return denied && rejectAndRequestCorrectionSync(player);
-    }
-
-    public static boolean shouldPreventSlotPickup(Slot slot, Player player) {
-        if (!isServerPlayerInventorySlot(slot, player)) {
-            return false;
-        }
-        if (isInventoryGuardBypassed(player)) {
-            return false;
-        }
-
-        FavoritesManager.getInstance().setPlayer(player.getUUID());
-        int inventoryIndex = resolvePlayerInventoryIndex(slot, player);
-        var decision = InteractionGuardService.getInstance().evaluate(
-            inventoryIndex,
-            InteractionType.CLICK,
-            isBypassKeyHeld(player),
-            slot.hasItem()
-        );
-        if (decision.denied()) {
-            DebugLogger.debug(
-                "Server prevented slot pickup: player={} inventoryIndex={} reason={}",
-                player.getName().getString(),
-                inventoryIndex,
-                decision.reason()
-            );
-            return true;
-        }
-        return false;
-    }
-
-    public static boolean shouldPreventSlotPlace(Slot slot, Player player, ItemStack incomingStack) {
-        if (!isServerPlayerInventorySlot(slot, player)) {
-            return false;
-        }
-        if (isInventoryGuardBypassed(player)) {
-            return false;
-        }
-
-        FavoritesManager.getInstance().setPlayer(player.getUUID());
-        int inventoryIndex = resolvePlayerInventoryIndex(slot, player);
-        var decision = InteractionGuardService.getInstance().evaluateIncomingItem(
-            inventoryIndex,
-            InteractionType.CLICK,
-            isBypassKeyHeld(player),
-            incomingStack != null && !incomingStack.isEmpty()
-        );
-        if (decision.denied()) {
-            DebugLogger.debug(
-                "Server prevented slot place: player={} inventoryIndex={} reason={}",
-                player.getName().getString(),
-                inventoryIndex,
-                decision.reason()
-            );
-            return true;
-        }
-        return false;
-    }
-
-    public static boolean shouldPreventInventoryRemove(Inventory inventory, int inventoryIndex) {
-        if (!isServerPlayerInventoryIndex(inventory, inventoryIndex)) {
-            return false;
-        }
-
-        Player player = inventory.player;
-        if (isInventoryGuardBypassed(player)) {
-            return false;
-        }
-        FavoritesManager.getInstance().setPlayer(player.getUUID());
-        var decision = InteractionGuardService.getInstance().evaluate(
-            inventoryIndex,
-            InteractionType.QUICK_MOVE,
-            isBypassKeyHeld(player),
-            !inventory.getItem(inventoryIndex).isEmpty()
-        );
-        if (decision.denied()) {
-            DebugLogger.debug(
-                "Server prevented inventory remove: player={} inventoryIndex={} reason={}",
-                player.getName().getString(),
-                inventoryIndex,
-                decision.reason()
-            );
-            return true;
-        }
-        return false;
-    }
-
-    public static boolean shouldPreventInventorySet(Inventory inventory, int inventoryIndex, ItemStack newStack) {
-        if (!isServerPlayerInventoryIndex(inventory, inventoryIndex)) {
-            return false;
-        }
-
-        Player player = inventory.player;
-        if (isInventoryGuardBypassed(player)) {
-            return false;
-        }
-
-        ItemStack currentStack = inventory.getItem(inventoryIndex);
-        if (ItemStack.matches(currentStack, newStack) && currentStack.getCount() == newStack.getCount()) {
-            return false;
-        }
-
-        FavoritesManager.getInstance().setPlayer(player.getUUID());
-        var decision = newStack.isEmpty()
-            ? InteractionGuardService.getInstance().evaluate(
-                inventoryIndex,
-                InteractionType.QUICK_MOVE,
-                isBypassKeyHeld(player),
-                !currentStack.isEmpty()
-            )
-            : InteractionGuardService.getInstance().evaluateIncomingItem(
-                inventoryIndex,
-                InteractionType.QUICK_MOVE,
-                isBypassKeyHeld(player),
-                true
-            );
-        if (decision.denied()) {
-            DebugLogger.debug(
-                "Server prevented inventory set: player={} inventoryIndex={} reason={} currentEmpty={} newEmpty={}",
-                player.getName().getString(),
-                inventoryIndex,
-                decision.reason(),
-                currentStack.isEmpty(),
-                newStack.isEmpty()
-            );
-            return true;
-        }
-        return false;
-    }
-
-    public static boolean shouldRerouteInventorySet(Inventory inventory, int inventoryIndex, ItemStack incomingStack) {
-        if (!isServerPlayerInventoryIndex(inventory, inventoryIndex)) {
-            return false;
-        }
-
-        Player player = inventory.player;
-        if (isInventoryGuardBypassed(player)) {
-            return false;
-        }
-
-        ItemStack currentStack = inventory.getItem(inventoryIndex);
-        if (!currentStack.isEmpty() || incomingStack == null || incomingStack.isEmpty()) {
-            return false;
-        }
-
-        FavoritesManager.getInstance().setPlayer(player.getUUID());
-        InteractionDecision decision = InteractionGuardService.getInstance().evaluateIncomingItem(
-            inventoryIndex,
-            InteractionType.QUICK_MOVE,
-            isBypassKeyHeld(player),
-            true
-        );
-        return decision.denied()
-            && tryRerouteDeniedIncomingStack(inventory, inventoryIndex, currentStack, incomingStack, decision);
-    }
-
-    public static boolean shouldRerouteMainHandSet(Player player, InteractionHand hand, ItemStack incomingStack) {
-        if (player == null || hand != InteractionHand.MAIN_HAND) {
-            return false;
-        }
-        Inventory inventory = player.getInventory();
-        if (!isServerPlayerInventoryIndex(inventory, inventory.selected)) {
-            return false;
-        }
-        if (isInventoryGuardBypassed(player)) {
-            return false;
-        }
-
-        ItemStack currentStack = inventory.getItem(inventory.selected);
-        if (!currentStack.isEmpty() || incomingStack == null || incomingStack.isEmpty()) {
-            return false;
-        }
-
-        FavoritesManager.getInstance().setPlayer(player.getUUID());
-        InteractionDecision decision = InteractionGuardService.getInstance().evaluateIncomingItem(
-            inventory.selected,
-            InteractionType.QUICK_MOVE,
-            isBypassKeyHeld(player),
-            true
-        );
-        return decision.denied()
-            && tryRerouteDeniedIncomingStack(inventory, inventory.selected, currentStack, incomingStack, decision);
-    }
-
-    public static boolean shouldPreventInventoryReceive(Inventory inventory, int inventoryIndex, ItemStack incomingStack) {
-        if (!isServerPlayerInventoryIndex(inventory, inventoryIndex) || incomingStack.isEmpty()) {
-            return false;
-        }
-
-        ItemStack currentStack = inventory.getItem(inventoryIndex);
-        ItemStack expectedStack = incomingStack.copy();
-        if (!currentStack.isEmpty()) {
-            expectedStack = currentStack.copy();
-            expectedStack.grow(Math.min(
-                incomingStack.getCount(),
-                currentStack.getMaxStackSize() - currentStack.getCount()
-            ));
-        }
-        return shouldPreventInventorySet(inventory, inventoryIndex, expectedStack);
-    }
-
-    public static int resolveFreeSlotForIncomingItem(Inventory inventory, int firstFreeSlot) {
-        if (!isServerPlayerMainInventoryIndex(inventory, firstFreeSlot)
-            || !shouldSkipLockedEmptySlotForIncomingItem(inventory, firstFreeSlot)) {
-            return firstFreeSlot;
-        }
-
-        int resolvedSlot = resolveFreeSlotForIncomingItem(
-            firstFreeSlot,
-            Inventory.INVENTORY_SIZE,
-            slot -> inventory.getItem(slot).isEmpty(),
-            slot -> shouldSkipLockedEmptySlotForIncomingItem(inventory, slot)
-        );
-        DebugLogger.debug(
-            "Server skipped locked empty slot for incoming item: player={} firstFreeSlot={} resolvedSlot={}",
-            inventory.player.getName().getString(),
-            firstFreeSlot,
-            resolvedSlot
-        );
-        return resolvedSlot;
-    }
-
-    public static int resolveSlotWithRemainingSpace(Inventory inventory, ItemStack incomingStack, int firstSlot) {
-        if (!shouldSkipLockedOccupiedSlotForIncomingItem(inventory, firstSlot, incomingStack)) {
-            return firstSlot;
-        }
-
-        return resolveSlotWithRemainingSpace(
-            firstSlot,
-            inventory.selected,
-            slot -> hasRemainingSpaceForItem(inventory, slot, incomingStack),
-            slot -> shouldSkipLockedOccupiedSlotForIncomingItem(inventory, slot, incomingStack)
-        );
-    }
-
-    public static boolean shouldPreventInPlaceSlotMerge(Slot slot, ItemStack incomingStack) {
-        if (slot == null || slot.getItem().isEmpty() || incomingStack == null || incomingStack.isEmpty()) {
-            return false;
-        }
-        if (!(slot.container instanceof Inventory inventory)) {
-            return false;
-        }
-        return shouldPreventInventoryReceive(inventory, slot.getContainerSlot(), incomingStack);
-    }
-
-    private static boolean tryRerouteDeniedIncomingStack(Inventory inventory, int inventoryIndex, ItemStack currentStack, ItemStack incomingStack, InteractionDecision decision) {
-        if (inventory == null
-            || inventory.player == null
-            || currentStack == null
-            || !currentStack.isEmpty()
-            || incomingStack == null
-            || incomingStack.isEmpty()) {
-            return false;
-        }
-
-        Player player = inventory.player;
-        int fallbackSlot = LockedEmptySlotFallback.findEmptyUnlockedFallbackSlot(
-            slot -> inventory.getItem(slot).isEmpty(),
-            slot -> isIncomingTargetLocked(player, slot)
-        );
-        ItemStack stackToMove = incomingStack.copy();
-        if (fallbackSlot >= 0) {
-            runWithInventoryGuardsBypassed(player, () -> inventory.setItem(fallbackSlot, stackToMove));
-            incomingStack.setCount(0);
-            DebugLogger.debug(
-                "Server rerouted incoming stack away from locked empty slot: player={} blockedSlot={} fallbackSlot={} reason={}",
-                player.getName().getString(),
-                inventoryIndex,
-                fallbackSlot,
-                decision.reason()
-            );
-            return true;
-        }
-
-        if (player.drop(stackToMove, false) != null) {
-            incomingStack.setCount(0);
-            DebugLogger.debug(
-                "Server dropped incoming stack away from locked empty slot: player={} blockedSlot={} reason={}",
-                player.getName().getString(),
-                inventoryIndex,
-                decision.reason()
-            );
-            return true;
-        }
-        return false;
-    }
-
-    static int resolveFreeSlotForIncomingItem(
-        int firstFreeSlot,
-        int inventorySize,
-        IntPredicate isEmptySlot,
-        IntPredicate shouldSkipSlot
-    ) {
-        if (firstFreeSlot < 0 || firstFreeSlot >= inventorySize || !isEmptySlot.test(firstFreeSlot) || !shouldSkipSlot.test(firstFreeSlot)) {
-            return firstFreeSlot;
-        }
-        for (int slot = firstFreeSlot + 1; slot < inventorySize; slot++) {
-            if (isEmptySlot.test(slot) && !shouldSkipSlot.test(slot)) {
-                return slot;
-            }
-        }
-        return -1;
-    }
-
-    static int resolveSlotWithRemainingSpace(
-        int firstSlot,
-        int selectedSlot,
-        IntPredicate hasRemainingSpace,
-        IntPredicate shouldSkipSlot
-    ) {
-        if (firstSlot < 0 || !shouldSkipSlot.test(firstSlot)) {
-            return firstSlot;
-        }
-        if (hasRemainingSpace.test(selectedSlot) && !shouldSkipSlot.test(selectedSlot)) {
-            return selectedSlot;
-        }
-        if (hasRemainingSpace.test(40) && !shouldSkipSlot.test(40)) {
-            return 40;
-        }
-        for (int slot = 0; slot < Inventory.INVENTORY_SIZE; slot++) {
-            if (hasRemainingSpace.test(slot) && !shouldSkipSlot.test(slot)) {
-                return slot;
-            }
-        }
-        return -1;
-    }
-
-    private static boolean hasRemainingSpaceForItem(Inventory inventory, int inventoryIndex, ItemStack incomingStack) {
-        ItemStack currentStack = inventory.getItem(inventoryIndex);
-        return !currentStack.isEmpty()
-            && ItemStack.isSameItemSameComponents(currentStack, incomingStack)
-            && currentStack.isStackable()
-            && currentStack.getCount() < Math.min(currentStack.getMaxStackSize(), inventory.getMaxStackSize());
-    }
-
-    private static boolean shouldSkipLockedOccupiedSlotForIncomingItem(
-        Inventory inventory,
-        int inventoryIndex,
-        ItemStack incomingStack
-    ) {
-        return isServerPlayerInventoryIndex(inventory, inventoryIndex)
-            && !inventory.getItem(inventoryIndex).isEmpty()
-            && shouldPreventInventoryReceive(inventory, inventoryIndex, incomingStack);
-    }
-
-    private static boolean shouldSkipLockedEmptySlotForIncomingItem(Inventory inventory, int inventoryIndex) {
-        if (!isServerPlayerMainInventoryIndex(inventory, inventoryIndex)
-            || !inventory.getItem(inventoryIndex).isEmpty()
-            || isInventoryGuardBypassed(inventory.player)) {
-            return false;
-        }
-
-        var config = ConfigManager.getInstance().getConfig();
-        if (!config.general.lockEmptySlots
-            || config.general.autoUnlockEmptySlots
-            || config.general.allowItemsIntoLockedEmptySlots) {
-            return false;
-        }
-        if (isBypassKeyHeld(inventory.player) && config.lockBehavior.allowBypassWithKey) {
-            return false;
-        }
-
-        FavoritesManager.getInstance().setPlayer(inventory.player.getUUID());
-        return SlotMappingService.fromPlayerInventoryIndex(inventoryIndex)
-            .map(FavoritesManager.getInstance()::isSlotFavorite)
-            .orElse(false);
-    }
-
-    private static boolean isIncomingTargetLocked(Player player, int inventoryIndex) {
-        return evaluateIncomingItem(player, inventoryIndex, InteractionType.QUICK_MOVE, true).denied();
-    }
-
-    public static boolean shouldProtectInventorySlotForExternalMove(Inventory inventory, int inventoryIndex) {
-        if (!isServerPlayerInventoryIndex(inventory, inventoryIndex)) {
-            return false;
-        }
-
-        Player player = inventory.player;
-        if (isInventoryGuardBypassed(player)) {
-            return false;
-        }
-        FavoritesManager.getInstance().setPlayer(player.getUUID());
-        ItemStack currentStack = inventory.getItem(inventoryIndex);
-        var decision = InteractionGuardService.getInstance().evaluate(
-            inventoryIndex,
-            InteractionType.QUICK_MOVE,
-            isBypassKeyHeld(player),
-            !currentStack.isEmpty()
-        );
-        if (decision.denied()) {
-            DebugLogger.debug(
-                "Server protected inventory slot from external move: player={} inventoryIndex={} reason={} currentEmpty={}",
-                player.getName().getString(),
-                inventoryIndex,
-                decision.reason(),
-                currentStack.isEmpty()
-            );
-            return true;
-        }
-        return false;
-    }
-
-    private static boolean isServerPlayerInventorySlot(Slot slot, Player player) {
-        return player != null
-            && !player.level().isClientSide()
-            && slot != null
-            && resolvePlayerInventoryIndex(slot, player) >= 0;
-    }
-
-    private static boolean isServerPlayerInventoryIndex(Inventory inventory, int inventoryIndex) {
-        return inventory != null
-            && inventory.player != null
-            && !inventory.player.level().isClientSide()
-            && SlotMappingService.isPlayerInventoryIndex(inventoryIndex);
-    }
-
-    private static boolean isServerPlayerMainInventoryIndex(Inventory inventory, int inventoryIndex) {
-        return isServerPlayerInventoryIndex(inventory, inventoryIndex)
-            && inventoryIndex >= 0
-            && inventoryIndex < Inventory.INVENTORY_SIZE;
-    }
-
-    private static int resolvePlayerInventoryIndex(Slot slot, Player player) {
-        if (slot == null || player == null || player.level().isClientSide()) {
-            return -1;
-        }
-        Inventory inventory = player.getInventory();
-        if (slot.container instanceof Inventory && slot.container == inventory) {
-            return slot.getContainerSlot();
-        }
-
-        Object handler = invokeNoArg(slot, "getItemHandler");
-        if (handler != null) {
-            return resolveItemHandlerInventoryIndex(handler, slot.getContainerSlot(), inventory);
-        }
-        return -1;
-    }
-
-    private static Slot findPlayerInventoryMenuSlot(AbstractContainerMenu menu, Player player, int inventoryIndex) {
-        for (Slot slot : menu.slots) {
-            if (resolvePlayerInventoryIndex(slot, player) == inventoryIndex) {
-                return slot;
-            }
-        }
-        return null;
-    }
-
-    private static void applyInstantSwapFavoriteCycle(ServerPlayer player, int[] favoriteCycle) {
-        FavoritesManager.getStateService().setPlayer(player.getUUID());
-        Set<Integer> currentFavorites = FavoritesManager.getStateService().getFavoriteSlots();
-        Set<Integer> movedFavorites = InstantSwapCompatService.moveFavoriteSlots(currentFavorites, favoriteCycle);
-        if (currentFavorites.equals(movedFavorites)) {
-            return;
-        }
-        FavoritesManager favoritesManager = FavoritesManager.getInstance();
-        for (int inventoryIndex : favoriteCycle) {
-            if (inventoryIndex >= 0) {
-                favoritesManager.setSlotFavorite(inventoryIndex, movedFavorites.contains(inventoryIndex));
-            }
-        }
-        markFavoriteStateChanged(player, "instant_swap");
-    }
-
-    private static boolean isSophisticatedStorageNonPlayerSlot(AbstractContainerMenu menu, int slotId) {
-        if (menu == null || !isInstanceOf(menu, "net.p3pp3rf1y.sophisticatedcore.common.gui.StorageContainerMenuBase")) {
-            return false;
-        }
-
-        Integer storageSlotsSize = invokeIntNoArg(menu, "getNumberOfStorageInventorySlots");
-        if (storageSlotsSize == null) {
-            return false;
-        }
-
-        int firstPlayerSlot = storageSlotsSize;
-        int afterPlayerSlots = firstPlayerSlot + 36;
-        return slotId < firstPlayerSlot || slotId >= afterPlayerSlots;
-    }
-
-    private static boolean isInstanceOf(Object target, String className) {
-        Class<?> type = target.getClass();
-        while (type != null) {
-            if (type.getName().equals(className)) {
-                return true;
-            }
-            type = type.getSuperclass();
-        }
-        return false;
-    }
-
-    private static Integer invokeIntNoArg(Object target, String methodName) {
-        Object value = invokeNoArg(target, methodName);
-        return value instanceof Integer integer ? integer : null;
-    }
-
-    private static int resolveItemHandlerInventoryIndex(Object handler, int slot, Inventory inventory) {
-        String className = handler.getClass().getName();
-        if (className.endsWith(".items.wrapper.InvWrapper")) {
-            Object container = invokeNoArg(handler, "getInv");
-            return container == inventory ? slot : -1;
-        }
-        if (className.endsWith(".items.wrapper.RangedWrapper")) {
-            Object compose = readField(handler, "compose");
-            Integer minSlot = readIntField(handler, "minSlot");
-            if (compose != null && minSlot != null) {
-                return resolveItemHandlerInventoryIndex(compose, minSlot + slot, inventory);
-            }
-        }
-        return -1;
-    }
-
-    private static Object invokeNoArg(Object target, String methodName) {
-        try {
-            Method method = target.getClass().getMethod(methodName);
-            return method.invoke(target);
-        } catch (ReflectiveOperationException ignored) {
-            return null;
-        }
-    }
-
-    private static Object readField(Object target, String name) {
-        Class<?> type = target.getClass();
-        while (type != null) {
+        runWithInventoryGuardsBypassed(inventory.player, () -> {
+            FAVORITES.setPlayer(inventory.player.getUniqueID());
+            Map<Integer, ItemStack> saved = new java.util.HashMap<>();
             try {
-                Field field = type.getDeclaredField(name);
-                field.setAccessible(true);
-                return field.get(target);
-            } catch (NoSuchFieldException ignored) {
-                type = type.getSuperclass();
-            } catch (IllegalAccessException ignored) {
-                return null;
-            }
-        }
-        return null;
-    }
-
-    private static Integer readIntField(Object target, String name) {
-        Object value = readField(target, name);
-        return value instanceof Integer integer ? integer : null;
-    }
-
-    private static boolean isBypassKeyHeld(Player player) {
-        return bypassStateByPlayer.getOrDefault(player.getUUID(), false);
-    }
-
-    static boolean shouldSendCorrectionSync(UUID playerId, long gameTime) {
-        return !Long.valueOf(gameTime).equals(correctionSyncTicksByPlayer.put(playerId, gameTime));
-    }
-
-    private static boolean rejectAndRequestCorrectionSync(Player player) {
-        if (player instanceof ServerPlayer serverPlayer
-            && shouldSendCorrectionSync(player.getUUID(), player.level().getGameTime())) {
-            correctionSyncSender.accept(serverPlayer);
-            DebugLogger.debug(
-                "Server sent corrective favorite full sync after rejected inventory operation: player={}",
-                player.getName().getString()
-            );
-        }
-        return true;
-    }
-
-    public static boolean isInventoryGuardBypassed(UUID playerId) {
-        return ScopedPlayerOperationService.isInventoryGuardBypassed(playerId);
-    }
-
-    public static boolean isInventoryGuardBypassed(Player player) {
-        if (player == null) {
-            return false;
-        }
-        InstantSwapTransaction transaction = instantSwapTransactionsByPlayer.get(player.getUUID());
-        return isInventoryGuardBypassed(player.getUUID())
-            || transaction != null
-            && transaction.activeClick
-            && transaction.expiresAt >= player.level().getGameTime();
-    }
-
-    static boolean shouldBypassRespawnInventoryRestore(
-        boolean clientSide,
-        boolean keepEverything,
-        boolean keepInventory,
-        boolean preserveLockedSlotContents
-    ) {
-        return !clientSide && (keepEverything || keepInventory || preserveLockedSlotContents);
-    }
-
-    public static void beginInventoryGuardBypass(UUID playerId) {
-        ScopedPlayerOperationService.beginInventoryGuardBypass(playerId);
-    }
-
-    public static void endInventoryGuardBypass(UUID playerId) {
-        ScopedPlayerOperationService.endInventoryGuardBypass(playerId);
-    }
-
-    static boolean isDeathDropPreservationActive(UUID playerId) {
-        return ScopedPlayerOperationService.isDeathDropPreservationActive(playerId);
-    }
-
-    private static boolean isDeathDropPreservationActive(Player player) {
-        return player != null && isDeathDropPreservationActive(player.getUUID());
-    }
-
-    static void beginDeathDropPreservation(UUID playerId) {
-        ScopedPlayerOperationService.beginDeathDropPreservation(playerId);
-    }
-
-    static void endDeathDropPreservation(UUID playerId) {
-        ScopedPlayerOperationService.endDeathDropPreservation(playerId);
-    }
-
-    private static InteractionDecision evaluateExistingItem(Player player, int inventoryIndex, InteractionType type, boolean hasItem) {
-        return InteractionGuardService.getInstance().evaluate(
-            inventoryIndex,
-            type,
-            isBypassKeyHeld(player),
-            hasItem
-        );
-    }
-
-    private static InteractionDecision evaluateIncomingItem(Player player, int inventoryIndex, InteractionType type, boolean incomingHasItem) {
-        return InteractionGuardService.getInstance().evaluateIncomingItem(
-            inventoryIndex,
-            type,
-            isBypassKeyHeld(player),
-            incomingHasItem
-        );
-    }
-
-    private static boolean shouldCancelSwap(Player player, int clickedInventoryIndex, int button, boolean clickedHasItem) {
-        int partnerInventoryIndex = swapButtonToInventoryIndex(button);
-        if (!SlotMappingService.isPlayerInventoryIndex(partnerInventoryIndex) || partnerInventoryIndex == clickedInventoryIndex) {
-            return false;
-        }
-
-        FavoritesManager.getInstance().setPlayer(player.getUUID());
-        Inventory inventory = player.getInventory();
-        boolean partnerHasItem = !inventory.getItem(partnerInventoryIndex).isEmpty();
-        return InteractionGuardService.getInstance().shouldCancelSwap(
-            clickedInventoryIndex,
-            clickedHasItem,
-            partnerInventoryIndex,
-            partnerHasItem,
-            isBypassKeyHeld(player)
-        );
-    }
-
-    private static int swapButtonToInventoryIndex(int button) {
-        if (button >= 0 && button <= 8) {
-            return button;
-        }
-        if (button == 40) {
-            return 40;
-        }
-        return -1;
-    }
-
-    private static boolean shouldCancelQuickMoveTarget(Player player, ItemStack sourceStack) {
-        if (sourceStack.isEmpty()) {
-            return false;
-        }
-        int targetInventoryIndex = equipmentInventoryIndexFor(sourceStack);
-        return targetInventoryIndex >= 0
-            && evaluateIncomingItem(player, targetInventoryIndex, InteractionType.QUICK_MOVE, true).denied();
-    }
-
-    private static int equipmentInventoryIndexFor(ItemStack stack) {
-        Equipable equipable = Equipable.get(stack);
-        if (equipable == null) {
-            return -1;
-        }
-        EquipmentSlot slot = equipable.getEquipmentSlot();
-        return switch (slot) {
-            case HEAD -> 39;
-            case CHEST -> 38;
-            case LEGS -> 37;
-            case FEET -> 36;
-            case OFFHAND -> 40;
-            default -> -1;
-        };
-    }
-
-    private static InteractionType toInteractionType(ClickType clickType) {
-        return switch (clickType) {
-            case PICKUP, PICKUP_ALL -> InteractionType.CLICK;
-            case QUICK_MOVE -> InteractionType.QUICK_MOVE;
-            case SWAP -> InteractionType.SWAP;
-            case THROW -> InteractionType.DROP;
-            case QUICK_CRAFT -> InteractionType.DRAG;
-            case CLONE -> InteractionType.UNKNOWN;
-        };
-    }
-
-    private static long nextRevision(ServerPlayer player) {
-        return revisionsByPlayer.merge(player.getUUID(), 1L, Long::sum);
-    }
-
-    private static final class InstantSwapTransaction {
-        private final AbstractContainerMenu menu;
-        private final int containerId;
-        private final List<InstantSwapCompatService.PlannedClick> clicks;
-        private final int[] favoriteCycle;
-        private final int[] menuSlotCycle;
-        private final List<ItemStack> beforeStacks;
-        private final long expiresAt;
-        private int nextClick;
-        private boolean activeClick;
-        private boolean completed;
-
-        private InstantSwapTransaction(
-            AbstractContainerMenu menu,
-            InstantSwapCompatService.OperationPlan plan,
-            int[] favoriteCycle,
-            long expiresAt
-        ) {
-            this.menu = menu;
-            this.containerId = menu.containerId;
-            this.clicks = plan.clicks();
-            this.favoriteCycle = favoriteCycle.clone();
-            this.menuSlotCycle = plan.menuSlotCycle().stream().mapToInt(Integer::intValue).toArray();
-            this.beforeStacks = stacksAt(menu, this.menuSlotCycle);
-            this.expiresAt = expiresAt;
-        }
-
-        private InstantSwapCompatService.PlannedClick nextClick() {
-            return clicks.get(nextClick);
-        }
-
-        private boolean contentFollowsCycle(AbstractContainerMenu menu) {
-            return menu.containerId == containerId
-                && InstantSwapCompatService.contentFollowsCycle(
-                    beforeStacks,
-                    stacksAt(menu, menuSlotCycle),
-                    ItemStack::matches
-                );
-        }
-
-        private static List<ItemStack> stacksAt(AbstractContainerMenu menu, int[] menuSlots) {
-            List<ItemStack> stacks = new ArrayList<>(menuSlots.length);
-            for (int menuSlot : menuSlots) {
-                if (menuSlot < 0 || menuSlot >= menu.slots.size()) {
-                    return List.of();
+                for (int index : FAVORITES.getFavoriteSlots()) {
+                    ItemStack stack = inventory.getStackInSlot(index);
+                    if (stack.isEmpty()) continue;
+                    saved.put(index, stack.copy());
+                    inventory.setInventorySlotContents(index, ItemStack.EMPTY);
                 }
-                stacks.add(menu.slots.get(menuSlot).getItem().copy());
+                drop.run();
+            } finally {
+                saved.forEach(inventory::setInventorySlotContents);
             }
-            return stacks;
+        });
+    }
+
+    public static void cloneAfterDeath(EntityPlayer original, EntityPlayerMP player) {
+        if (!(original instanceof EntityPlayerMP oldPlayer)
+            || player == null || player instanceof FakePlayer
+            || !SESSIONS.containsKey(oldPlayer.getUniqueID())
+            || !FavoriteNetwork.supports(player)) {
+            return;
+        }
+
+        UUID oldId = oldPlayer.getUniqueID();
+        UUID newId = player.getUniqueID();
+        Session oldSession = SESSIONS.get(oldId);
+        Session newSession = new Session();
+        newSession.revision = oldSession.revision;
+        newSession.bypass = oldSession.bypass;
+        SESSIONS.put(newId, newSession);
+
+        FAVORITES.setPlayer(oldId);
+        Set<LogicalSlotIndex> oldFavorites = FAVORITES.getFavoriteLogicalSlots();
+        FAVORITES.setPlayer(newId);
+        FAVORITES.setFavoriteSlots(oldFavorites);
+
+        boolean keepInventory = player.world.getGameRules().getBoolean("keepInventory") || original.isSpectator();
+        if (!keepInventory) {
+            if (ConfigManager.getInstance().getConfig().deathBehavior.preserveLockedSlotContents) {
+                runWithInventoryGuardsBypassed(player, () -> {
+                    for (LogicalSlotIndex slot : oldFavorites) {
+                        int index = slot.value();
+                        ItemStack saved = original.inventory.getStackInSlot(index);
+                        if (saved.isEmpty()) continue;
+                        ItemStack existing = player.inventory.getStackInSlot(index);
+                        if (ItemStack.areItemStacksEqual(existing, saved)) continue;
+                        player.inventory.setInventorySlotContents(index, saved.copy());
+                        if (!existing.isEmpty()) player.inventory.placeItemBackInInventory(player.world, existing);
+                    }
+                });
+            } else {
+                FAVORITES.clearFavorites();
+            }
+        }
+
+        FAVORITES.setPlayer(newId);
+        DataPersistenceManager.getInstance().cacheData(newId);
+        DebugLogger.debug("Transferred favorite state across respawn: old={} new={} slots={} keepInventory={}",
+            oldId, newId, FAVORITES.getFavoriteSlots(), keepInventory);
+    }
+
+    public static void executeHotbarRowSwap(EntityPlayerMP player, int row, int mask) {
+        HotbarRowSwapCompatService.createPlan(row, mask).ifPresent(plan -> {
+            if (player.openContainer == player.inventoryContainer) swapPairs(player, plan.slotPairs());
+        });
+    }
+
+    public static void executeHotbarSwap(EntityPlayerMP player, int index, int hotbar) {
+        if (index >= 9 && index < 36 && hotbar >= 0 && hotbar < 9) {
+            swapPairs(player, new int[]{index, hotbar});
         }
     }
 
-    public record ToggleResult(boolean accepted, int changedSlot, boolean nowFavorite, long revision, Set<Integer> favoriteSlots) {
-        public static ToggleResult accepted(int changedSlot, boolean nowFavorite, long revision, Set<Integer> favoriteSlots) {
-            return new ToggleResult(true, changedSlot, nowFavorite, revision, favoriteSlots);
-        }
+    private static void swapPairs(EntityPlayerMP player, int[] pairs) {
+        if (!active(player) || !player.isEntityAlive() || player.isSpectator()
+            || !player.inventory.getItemStack().isEmpty() || !player.openContainer.getCanCraft(player)
+            || !InstantSwapCompatService.areHotbarMainInventoryPairs(pairs)) return;
+        Set<Integer> before = getFavoritesFor(player);
+        Set<Integer> after = FavoriteSlotTransferHelper.movePairs(before, pairs);
+        runWithInventoryGuardsBypassed(player, () -> {
+            for (int i = 0; i < pairs.length; i += 2) {
+                int a = pairs[i], b = pairs[i + 1];
+                ItemStack stack = player.inventory.getStackInSlot(a);
+                player.inventory.setInventorySlotContents(a, player.inventory.getStackInSlot(b));
+                player.inventory.setInventorySlotContents(b, stack);
+                FAVORITES.setSlotFavorite(a, after.contains(a));
+                FAVORITES.setSlotFavorite(b, after.contains(b));
+            }
+        });
+        player.inventory.markDirty();
+        player.inventoryContainer.detectAndSendChanges();
+        if (player.openContainer != player.inventoryContainer) player.openContainer.detectAndSendChanges();
+        if (!before.equals(after)) markFavoriteStateChanged(player, "hotbar swap");
+    }
 
-        public static ToggleResult rejected() {
-            return new ToggleResult(false, -1, false, -1L, Set.of());
-        }
+    public static boolean shouldPreventInventoryRemove(InventoryPlayer inventory, int index) {
+        return InventoryGuard.external(inventory, index);
+    }
+
+    public static boolean shouldPreventInventoryReceive(InventoryPlayer inventory, int index, ItemStack stack) {
+        return stack != null && !stack.isEmpty() && InventoryGuard.external(inventory, index);
+    }
+
+    public static boolean shouldProtectInventorySlotForExternalMove(InventoryPlayer inventory, int index) {
+        return InventoryGuard.external(inventory, index);
     }
 }

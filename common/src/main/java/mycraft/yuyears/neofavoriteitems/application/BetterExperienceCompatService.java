@@ -1,18 +1,18 @@
 package mycraft.yuyears.neofavoriteitems.application;
 
 import java.util.List;
-import net.minecraft.world.entity.player.Inventory;
-import net.minecraft.world.item.ItemStack;
+import net.minecraft.entity.player.InventoryPlayer;
+import net.minecraft.item.ItemStack;
 
 public final class BetterExperienceCompatService {
     private BetterExperienceCompatService() {}
 
-    public static boolean shouldSkipPlayerInventorySource(Inventory inventory, ItemStack sourceStack) {
+    public static boolean shouldSkipPlayerInventorySource(InventoryPlayer inventory, ItemStack sourceStack) {
         if (inventory == null || sourceStack == null || sourceStack.isEmpty()) {
             return false;
         }
 
-        int inventoryIndex = findIdentityIndex(inventory.items, sourceStack);
+        int inventoryIndex = findIdentityIndex(inventory.mainInventory, sourceStack);
         return inventoryIndex >= 0
             && ServerFavoriteService.shouldProtectInventorySlotForExternalMove(inventory, inventoryIndex);
     }

@@ -1,8 +1,9 @@
 package mycraft.yuyears.neofavoriteitems.client.ui.layout;
 
+import mycraft.yuyears.neofavoriteitems.client.ui.NfiWidget;
+
 import java.util.ArrayList;
 import java.util.List;
-import net.minecraft.client.gui.components.AbstractWidget;
 
 /** Positions widgets and nested groups without owning their rendering or input lifecycle. */
 public final class NfiWidgetGroup {
@@ -29,11 +30,11 @@ public final class NfiWidgetGroup {
         children.forEach(this::place);
     }
 
-    public void addRelative(AbstractWidget widget, int x, int y) {
+    public void addRelative(NfiWidget widget, int x, int y) {
         add(new Child(widget, null, x, y, true));
     }
 
-    public void addAbsolute(AbstractWidget widget, int x, int y) {
+    public void addAbsolute(NfiWidget widget, int x, int y) {
         add(new Child(widget, null, x, y, false));
     }
 
@@ -47,8 +48,8 @@ public final class NfiWidgetGroup {
         add(new Child(null, group, x, y, false));
     }
 
-    public List<AbstractWidget> widgets() {
-        List<AbstractWidget> result = new ArrayList<>();
+    public List<NfiWidget> widgets() {
+        List<NfiWidget> result = new ArrayList<>();
         collectWidgets(result);
         return List.copyOf(result);
     }
@@ -71,7 +72,7 @@ public final class NfiWidgetGroup {
         }
     }
 
-    private void collectWidgets(List<AbstractWidget> result) {
+    private void collectWidgets(List<NfiWidget> result) {
         for (Child child : children) {
             if (child.widget != null) {
                 result.add(child.widget);
@@ -87,5 +88,5 @@ public final class NfiWidgetGroup {
         }
     }
 
-    private record Child(AbstractWidget widget, NfiWidgetGroup group, int x, int y, boolean relative) {}
+    private record Child(NfiWidget widget, NfiWidgetGroup group, int x, int y, boolean relative) {}
 }

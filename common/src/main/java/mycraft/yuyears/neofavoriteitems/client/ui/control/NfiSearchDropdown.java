@@ -1,5 +1,9 @@
 package mycraft.yuyears.neofavoriteitems.client.ui.control;
 
+import net.minecraft.client.gui.FontRenderer;
+import mycraft.yuyears.neofavoriteitems.client.ui.NfiGraphics;
+import mycraft.yuyears.neofavoriteitems.client.ui.NfiWidget;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -8,10 +12,6 @@ import java.util.function.Function;
 import mycraft.yuyears.neofavoriteitems.client.ui.NfiCanvas;
 import mycraft.yuyears.neofavoriteitems.client.ui.binding.NfiValueBinding;
 import mycraft.yuyears.neofavoriteitems.client.ui.layout.NfiWidgetGroup;
-import net.minecraft.client.gui.Font;
-import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.gui.components.AbstractWidget;
-import net.minecraft.network.chat.Component;
 
 /** Dropdown/combobox shared by static, searchable, queried, and lazy data sources. */
 public final class NfiSearchDropdown<T> {
@@ -33,9 +33,9 @@ public final class NfiSearchDropdown<T> {
     private String appliedQuery;
     private long searchAt;
 
-    public NfiSearchDropdown(Font font, int x, int y, int width, NfiValueBinding<T> binding,
+    public NfiSearchDropdown(FontRenderer fontRenderer, int x, int y, int width, NfiValueBinding<T> binding,
                              Function<T, String> textFactory, Function<String, T> valueParser,
-                             PageSource<T> source, Options options, Component endMessage) {
+                             PageSource<T> source, Options options, String endMessage) {
         this.binding = binding;
         this.textFactory = textFactory;
         this.valueParser = valueParser;
@@ -45,9 +45,9 @@ public final class NfiSearchDropdown<T> {
         this.group = new NfiWidgetGroup(x, y);
         int triggerWidth = 24;
         // One shared border pixel joins input and trigger without overlapping their content.
-        this.search = new NfiEditBox(font, 0, 0, Math.max(1, width - triggerWidth + 1), 20, Component.empty());
+        this.search = new NfiEditBox(fontRenderer, 0, 0, Math.max(1, width - triggerWidth + 1), 20, "");
         this.dropdown = new NfiDropdown<>(0, 0, 24, options.pageSize(), binding, List.of(),
-            value -> Component.literal(textFactory.apply(value)));
+            value -> (textFactory.apply(value)));
         dropdown.setAllowEmptyOpen(true);
         dropdown.setEmbeddedTrigger(true);
         dropdown.setEndMessage(endMessage);
@@ -64,7 +64,7 @@ public final class NfiSearchDropdown<T> {
     }
 
     public NfiWidgetGroup group() { return group; }
-    public List<AbstractWidget> widgets() { return List.of(search, dropdown.button()); }
+    public List<NfiWidget> widgets() { return List.of(search, dropdown.button()); }
     public NfiEditBox searchBox() { return search; }
     public NfiButton trigger() { return dropdown.button(); }
     public boolean isOpen() { return dropdown.isOpen(); }
@@ -73,7 +73,7 @@ public final class NfiSearchDropdown<T> {
     public void setOptionAction(NfiCanvas canvas, NfiDropdown.OptionAction<T> action) {
         dropdown.setOptionAction(canvas, action);
     }
-    public void setOptionTooltipFactory(Function<T, Component> factory) {
+    public void setOptionTooltipFactory(Function<T, String> factory) {
         dropdown.setOptionTooltipFactory(factory);
     }
 
@@ -138,7 +138,7 @@ public final class NfiSearchDropdown<T> {
         layoutPopup(screenHeight);
     }
 
-    public void renderPopup(GuiGraphics graphics, int mouseX, int mouseY, float delta, int screenHeight) {
+    public void renderPopup(NfiGraphics graphics, int mouseX, int mouseY, float delta, int screenHeight) {
         layoutPopup(screenHeight);
         dropdown.renderPopup(graphics, mouseX, mouseY, delta);
     }

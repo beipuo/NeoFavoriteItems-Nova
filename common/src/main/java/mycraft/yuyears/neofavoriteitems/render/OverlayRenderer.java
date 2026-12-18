@@ -47,7 +47,7 @@ public abstract class OverlayRenderer {
     }
 
     protected boolean isLockableSlot(LogicalSlotIndex slotIndex, boolean hasItem) {
-        return hasItem || FavoriteLockRules.canKeepEmptySlotLocked(configManager.getConfig());
+        return hasItem || FavoriteLockRules.canKeepEmptySlotLocked(mycraft.yuyears.neofavoriteitems.ServerConfigAccess.rules());
     }
 
     protected boolean shouldRenderOverlay(LogicalSlotIndex slotIndex) {

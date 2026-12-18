@@ -6,7 +6,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 import mycraft.yuyears.neofavoriteitems.domain.LogicalSlotIndex;
 import mycraft.yuyears.neofavoriteitems.DebugLogger;
-import net.minecraft.world.entity.player.Player;
+import net.minecraft.entity.player.EntityPlayer;
 
 /** Registry plus built-in layouts for known multi-hotbar mods. */
 public final class HudSlotLayouts {
@@ -20,7 +20,7 @@ public final class HudSlotLayouts {
         if (provider != null) PROVIDERS.add(provider);
     }
 
-    public static boolean collect(Player player, int width, int height, Consumer<SlotRenderTarget> sink) {
+    public static boolean collect(EntityPlayer player, int width, int height, Consumer<SlotRenderTarget> sink) {
         for (HudSlotLayoutProvider provider : PROVIDERS) {
             if (provider.collect(player, width, height, sink)) return true;
         }
@@ -46,7 +46,7 @@ public final class HudSlotLayouts {
 
     private static final class KnownModsProvider implements HudSlotLayoutProvider {
         @Override
-        public boolean collect(Player player, int width, int height, Consumer<SlotRenderTarget> sink) {
+        public boolean collect(EntityPlayer player, int width, int height, Consumer<SlotRenderTarget> sink) {
             if (isModLoaded("hotbaaaar")) {
                 int bars = Math.clamp(width / 182, 1, 4);
                 int x0 = width / 2 - bars * 91;
@@ -95,7 +95,7 @@ public final class HudSlotLayouts {
             return true;
         }
 
-        private static void collectNeoForgeQuad(Player player, int width, int height,
+        private static void collectNeoForgeQuad(EntityPlayer player, int width, int height,
                                                 Consumer<SlotRenderTarget> sink) {
             int rows = invokeStaticInt("com.kharkivproject.quadhotbar.client.QuadHotbarClientEvents", "getRows", 1);
             rows = Math.clamp(rows, 1, 4);
@@ -109,7 +109,7 @@ public final class HudSlotLayouts {
             diagnose("provider=quadhotbar rows=" + rows);
         }
 
-        private static void collectFabricDouble(Player player, int width, int height,
+        private static void collectFabricDouble(EntityPlayer player, int width, int height,
                                                 Consumer<SlotRenderTarget> sink, Object config) {
             int shift = integer(config, "shift", 22);
             boolean reverse = bool(config, "reverseBars", false);
@@ -123,7 +123,7 @@ public final class HudSlotLayouts {
             }
         }
 
-        private static void collectNeoForgeDouble(Player player, int width, int height,
+        private static void collectNeoForgeDouble(EntityPlayer player, int width, int height,
                                                   Consumer<SlotRenderTarget> sink, Object config) {
             int shift = integer(config, "shift", 22);
             boolean reverse = bool(config, "reverseBars", false);
@@ -147,7 +147,7 @@ public final class HudSlotLayouts {
             }
         }
 
-        private static void collectFabricQuad(Player player, int width, int height,
+        private static void collectFabricQuad(EntityPlayer player, int width, int height,
                                               Consumer<SlotRenderTarget> sink, Object config) {
             int shift = integer(config, "shift", 0);
             boolean reverse = bool(config, "reverseBars", false);
@@ -166,9 +166,9 @@ public final class HudSlotLayouts {
             }
         }
 
-        private static void accept(Player player, Consumer<SlotRenderTarget> sink, int slot, int x, int y) {
+        private static void accept(EntityPlayer player, Consumer<SlotRenderTarget> sink, int slot, int x, int y) {
             if (slot < 0 || slot >= 36) return;
-            sink.accept(SlotRenderTarget.standard(LogicalSlotIndex.of(slot), !player.getInventory().getItem(slot).isEmpty(), x, y));
+            sink.accept(SlotRenderTarget.standard(LogicalSlotIndex.of(slot), !player.inventory.getStackInSlot(slot).isEmpty(), x, y));
         }
 
         private static boolean present(String name) {
@@ -177,23 +177,7 @@ public final class HudSlotLayouts {
         }
 
         private static boolean isModLoaded(String modId) {
-            for (String loader : List.of("net.neoforged.fml.ModList", "net.minecraftforge.fml.ModList")) {
-                try {
-                    Class<?> type = Class.forName(loader, false, HudSlotLayouts.class.getClassLoader());
-                    Object list = type.getMethod("get").invoke(null);
-                    return Boolean.TRUE.equals(type.getMethod("isLoaded", String.class).invoke(list, modId));
-                } catch (ClassNotFoundException ignored) {
-                } catch (ReflectiveOperationException | RuntimeException ignored) {
-                    return false;
-                }
-            }
-            try {
-                Class<?> type = Class.forName("net.fabricmc.loader.api.FabricLoader", false, HudSlotLayouts.class.getClassLoader());
-                Object loader = type.getMethod("getInstance").invoke(null);
-                return Boolean.TRUE.equals(type.getMethod("isModLoaded", String.class).invoke(loader, modId));
-            } catch (ReflectiveOperationException | RuntimeException ignored) {
-                return false;
-            }
+            return net.minecraftforge.fml.common.Loader.isModLoaded(modId);
         }
 
         private static Object staticField(String className, String name) {

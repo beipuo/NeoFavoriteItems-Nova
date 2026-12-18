@@ -1,5 +1,13 @@
 package mycraft.yuyears.neofavoriteitems.client;
 
+import net.minecraft.client.gui.GuiScreen;
+import net.minecraft.client.resources.I18n;
+import org.lwjgl.input.Keyboard;
+import mycraft.yuyears.neofavoriteitems.render.OverlayRenderPhase;
+import mycraft.yuyears.neofavoriteitems.client.ui.NfiScreen;
+import mycraft.yuyears.neofavoriteitems.client.ui.NfiGraphics;
+import mycraft.yuyears.neofavoriteitems.client.ui.NfiWidget;
+
 import java.util.List;
 import java.util.HashMap;
 import java.util.Map;
@@ -40,20 +48,12 @@ import mycraft.yuyears.neofavoriteitems.render.OverlayLayerList;
 import mycraft.yuyears.neofavoriteitems.render.SlotRenderTarget;
 import mycraft.yuyears.neofavoriteitems.render.pipeline.OverlayDrawEngine;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.resources.sounds.SimpleSoundInstance;
-import net.minecraft.client.resources.sounds.SoundInstance;
-import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.gui.components.AbstractWidget;
-import net.minecraft.client.gui.components.Button;
-import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.network.chat.Component;
-import net.minecraft.world.item.Items;
-import net.minecraft.resources.ResourceLocation;
-import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.init.Items;
+import net.minecraft.util.ResourceLocation;
 import mycraft.yuyears.neofavoriteitems.NeoFavoriteItemsMod;
 
 /** Shared client configuration screen kept independent of loader event APIs. */
-public final class NeoFavoriteItemsConfigScreen extends Screen {
+public final class NeoFavoriteItemsConfigScreen extends NfiScreen {
     private static final long SOUND_PREVIEW_COOLDOWN_MS = 200L;
     private static final List<PreviewMode> PREVIEW_MODES = List.of(PreviewMode.values());
     private static final List<OverlayMaterialMode> MATERIAL_MODES = List.of(OverlayMaterialMode.values());
@@ -69,7 +69,7 @@ public final class NeoFavoriteItemsConfigScreen extends Screen {
         List.of(NeoFavoriteItemsConfig.SlotMoveBehavior.values());
 
     private final OverlayDrawEngine drawEngine = new OverlayDrawEngine();
-    private final Screen previousScreen;
+    private final GuiScreen previousScreen;
     private OverlayProfileConfig lockedProfile;
     private OverlayProfileConfig bypassProfile;
     private OverlayProfileConfig lockableProfile;
@@ -83,19 +83,8 @@ public final class NeoFavoriteItemsConfigScreen extends Screen {
     private String assetSummary = "";
     private NfiTabs<PreviewMode> profileTabs;
     private NfiTabs<ConfigPage> configTabs;
-    private NfiCycleButton<OverlayMaterialMode> styleControl;
     private NfiCycleButton<NfiUiTheme> themeControl;
-    private NfiCycleButton<OverlayColorMode> colorModeControl;
-    private NfiDropdown<String> materialControl;
-    private NfiCycleButton<OverlayProfileConfig.OpacityBehavior> opacityBehaviorControl;
-    private NfiCycleButton<OverlayPlacement.Anchor> anchorControl;
-    private NfiNumberField<Float> offsetXControl, offsetYControl, widthControl, heightControl, scaleControl, rotationControl, zIndexControl;
-    private NfiToggle overflowControl, clipControl;
     private NfiCycleButton<PreviewMode> previewModeControl;
-    private NfiSlider opacitySlider;
-    private NfiColorPicker colorPicker;
-    private Button assetsButton;
-    private NfiButton assetsFolderButton;
     private NfiButton keepDraftButton;
     private NfiToggle showVisualFeedbackControl, playSoundFeedbackControl;
     private NfiSearchDropdown<String> feedbackSoundControl;
@@ -104,13 +93,15 @@ public final class NeoFavoriteItemsConfigScreen extends Screen {
     private String feedbackSoundDraft;
     private float feedbackVolumeDraft, feedbackPitchDraft;
     private long lastSoundPreviewAt = -SOUND_PREVIEW_COOLDOWN_MS;
-    private SoundInstance lastSoundPreview;
+    private net.minecraft.client.audio.ISound lastSoundPreview;
     private ServerRulesDraft serverRulesDraft;
-    private final java.util.List<AbstractWidget> soundDependentControls = new java.util.ArrayList<>();
-    private final java.util.List<AbstractWidget> serverRuleControls = new java.util.ArrayList<>();
+    private final java.util.List<NfiWidget> soundDependentControls = new java.util.ArrayList<>();
+    private final java.util.List<NfiWidget> serverRuleControls = new java.util.ArrayList<>();
     private long observedServerAccessRevision = -1L;
     private long lastDraftMutationNanos;
     private boolean autoSavedDraft;
+    private boolean editedClient;
+    private boolean editedServer;
     private ClientDraftSnapshot openedSnapshot;
     private boolean dropdownCapturedMouse;
     private NfiConfigPanel configPanel;
@@ -125,9 +116,9 @@ public final class NeoFavoriteItemsConfigScreen extends Screen {
     /** Runtime controls grouped by owning Layer; prevents one Layer build from overwriting another's sync state. */
     private final Map<OverlayProfileConfig, LayerControlSet> layerControls = new java.util.IdentityHashMap<>();
     private boolean rebuildRequested;
-    private int uiBuildGeneration;
 
     private record LayerControlSet(
+        NfiButton refresh,
         NfiCycleButton<OverlayMaterialMode> style,
         NfiDropdown<String> material,
         NfiCycleButton<OverlayColorMode> colorMode,
@@ -140,19 +131,14 @@ public final class NeoFavoriteItemsConfigScreen extends Screen {
         NfiNumberField<Float> scale, NfiNumberField<Float> rotation,
         NfiNumberField<Float> zIndex, NfiToggle overflow, NfiToggle clip) {}
 
-    private NeoFavoriteItemsConfigScreen(Screen previousScreen) {
-        super(Component.translatable("screen.neo_favorite_items.title"));
+    public NeoFavoriteItemsConfigScreen(GuiScreen previousScreen) {
+        super(I18n.format("screen.neo_favorite_items.title"));
         this.previousScreen = previousScreen;
         loadDraft();
     }
 
     @Override
-    public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float delta) {
-        // Keep world view sharp; this screen draws its own bounded panel.
-    }
-
-    @Override
-    public void tick() {
+    public void updateScreen() {
         // Poll split config files while screen is open; dirty drafts are never overwritten.
         ConfigManager.getInstance().reloadIfChanged();
         if (ConfigManager.getInstance().isDraftDirty()
@@ -166,21 +152,18 @@ public final class NeoFavoriteItemsConfigScreen extends Screen {
             lastDraftMutationNanos = 0L;
         }
         if (feedbackSoundControl != null) feedbackSoundControl.tick();
-        super.tick();
+        super.updateScreen();
     }
 
     public static void open(Minecraft minecraft) {
-        if (!(minecraft.screen instanceof NeoFavoriteItemsConfigScreen)) {
+        if (!(minecraft.currentScreen instanceof NeoFavoriteItemsConfigScreen)) {
             ServerConfigAccess.request();
-            minecraft.setScreen(new NeoFavoriteItemsConfigScreen(minecraft.screen));
+            minecraft.displayGuiScreen(new NeoFavoriteItemsConfigScreen(minecraft.currentScreen));
         }
     }
 
     @Override
     protected void init() {
-        int generation = ++uiBuildGeneration;
-        DebugLogger.debug("UI-DIAG init begin gen={} screen={} oldPanel={}", generation,
-            System.identityHashCode(this), configPanel == null ? 0 : System.identityHashCode(configPanel));
         clearPageControlReferences();
         contentWidth = Math.min(420, Math.max(300, width - 16));
         contentLeft = Math.max(8, (width - contentWidth) / 2);
@@ -203,10 +186,10 @@ public final class NeoFavoriteItemsConfigScreen extends Screen {
             int previewControlWidth = (previewControlsWidth - 4) / 2;
             previewModeControl = new NfiCycleButton<>(innerLeft, 128, previewControlWidth, 20,
                 previewModeBinding(), PREVIEW_MODES,
-                value -> Component.translatable("screen.neo_favorite_items.preview_mode", profileLabel(value)));
+                value -> I18n.format("screen.neo_favorite_items.preview_mode", profileLabel(value)));
             themeControl = new NfiCycleButton<>(innerLeft + previewControlWidth + 4, 128,
                 previewControlsWidth - previewControlWidth - 4, 20, themeBinding(), THEMES,
-                value -> Component.translatable("screen.neo_favorite_items.theme", value.name()));
+                value -> I18n.format("screen.neo_favorite_items.theme", value.name()));
             addRenderableWidget(previewModeControl.widget());
             addRenderableWidget(themeControl.widget());
             configTop = 156;
@@ -229,20 +212,18 @@ public final class NeoFavoriteItemsConfigScreen extends Screen {
         configPanel.finalizeLayout();
         syncMaterialPopupBounds();
         configPanel.sectionHeaders().forEach(this::addRenderableWidget);
-        DebugLogger.debug("UI-DIAG init widgets gen={} panel={} headers={} page={} profile={}", generation,
-            System.identityHashCode(configPanel), configPanel.sectionHeaders().size(), configPage, profileTab);
 
         int buttonLeft = contentLeft + (contentWidth - 284) / 2;
         addRenderableWidget(new NfiButton(buttonLeft, height - 31, 68, 20,
-            Component.translatable("screen.neo_favorite_items.reset"), ignored -> resetActivePage()));
+            I18n.format("screen.neo_favorite_items.reset"), ignored -> resetActivePage()));
         addRenderableWidget(new NfiButton(buttonLeft + 72, height - 31, 68, 20,
-            Component.translatable("screen.neo_favorite_items.reload"), ignored -> reloadDraft()));
+            I18n.format("screen.neo_favorite_items.reload"), ignored -> reloadDraft()));
         addRenderableWidget(new NfiButton(buttonLeft + 144, height - 31, 68, 20,
-            Component.translatable("screen.neo_favorite_items.apply"), ignored -> applyAndClose()));
+            I18n.format("screen.neo_favorite_items.apply"), ignored -> applyAndClose()));
         addRenderableWidget(new NfiButton(buttonLeft + 216, height - 31, 68, 20,
-            Component.translatable("screen.neo_favorite_items.cancel"), ignored -> onClose()));
+            I18n.format("screen.neo_favorite_items.cancel"), ignored -> onClose()));
         keepDraftButton = new NfiButton(contentLeft + contentWidth - 90, height - 50, 80, 16,
-            Component.translatable("screen.neo_favorite_items.keep_draft"), ignored -> keepDraft());
+            I18n.format("screen.neo_favorite_items.keep_draft"), ignored -> keepDraft());
         keepDraftButton.visible = false;
         addRenderableWidget(keepDraftButton);
         if (configPage == ConfigPage.RENDERING) refreshAssets();
@@ -251,83 +232,84 @@ public final class NeoFavoriteItemsConfigScreen extends Screen {
 
     private void buildRenderingControls(OverlayProfileConfig targetProfile) {
 
-        var materialsSection = configPanel.beginSection(Component.translatable("screen.neo_favorite_items.group.material"));
+        configPanel.beginSection(I18n.format("screen.neo_favorite_items.group.material"));
 
         int assetsWidth = Math.max(1, (configPanel.controlWidth() * 2) / 3);
         int folderWidth = Math.max(1, assetsWidth / 2);
-        assetsButton = new NfiButton(0, 0, assetsWidth, 20,
-            Component.translatable("screen.neo_favorite_items.refresh_assets"), ignored -> refreshAssets());
-        assetsFolderButton = new NfiButton(assetsWidth, 0, folderWidth, 20, Component.empty(), ignored -> {
-            if (assetsButton != null) assetsButton.setFocused(false);
+        NfiButton assetsButton = new NfiButton(0, 0, assetsWidth, 20,
+            I18n.format("screen.neo_favorite_items.refresh_assets"), ignored -> refreshAssets());
+        NfiButton assetsFolderButton = new NfiButton(assetsWidth, 0, folderWidth, 20, "", ignored -> {
+            assetsButton.setFocused(false);
             PlatformFavoriteSupport.openCustomAssetsDirectory();
         });
-        assetsFolderButton.setIcon(ResourceLocation.fromNamespaceAndPath(NeoFavoriteItemsMod.MOD_ID, "textures/folder.png"));
-        assetsFolderButton.setTooltip(net.minecraft.client.gui.components.Tooltip.create(
-            Component.translatable("screen.neo_favorite_items.open_assets_folder")));
+        assetsFolderButton.setIcon(new ResourceLocation(NeoFavoriteItemsMod.MOD_ID, "textures/folder.png"));
+        assetsFolderButton.setTooltip(I18n.format("screen.neo_favorite_items.open_assets_folder"));
         NfiWidgetGroup assetsGroup = new NfiWidgetGroup(0, 0);
         assetsGroup.addRelative(assetsButton, 0, 0);
         assetsGroup.addRelative(assetsFolderButton, assetsWidth, 0);
-        NfiConfigRow assetsRow = new NfiConfigRow(Component.translatable("screen.neo_favorite_items.custom_assets_label"), assetsGroup,
+        NfiConfigRow assetsRow = new NfiConfigRow(I18n.format("screen.neo_favorite_items.custom_assets_label"), assetsGroup,
             List.of(assetsButton, assetsFolderButton));
         assetsRow.setWidgetGap(0);
         configPanel.add(assetsRow);
         addRenderableWidget(assetsButton);
         addRenderableWidget(assetsFolderButton);
 
-        styleControl = new NfiCycleButton<>(0, 0, 1, 20, materialModeBinding(targetProfile), MATERIAL_MODES,
-            value -> Component.translatable("screen.neo_favorite_items.material_mode." + value.name().toLowerCase(java.util.Locale.ROOT)));
-        addRow(configPanel, Component.translatable("screen.neo_favorite_items.material_mode_label"), styleControl.widget());
+        NfiCycleButton<OverlayMaterialMode> styleControl = new NfiCycleButton<>(0, 0, 1, 20, materialModeBinding(targetProfile), MATERIAL_MODES,
+            value -> I18n.format("screen.neo_favorite_items.material_mode." + value.name().toLowerCase(java.util.Locale.ROOT)));
+        addRow(configPanel, I18n.format("screen.neo_favorite_items.material_mode_label"), styleControl.widget());
 
-        materialControl = new NfiDropdown<>(0, 0, configPanel.controlWidth(), 4, materialBinding(targetProfile), materialValues(), value -> Component.literal(materialLabel(value)));
+        NfiDropdown<String> materialControl = new NfiDropdown<>(0, 0, configPanel.controlWidth(), 4, materialBinding(targetProfile), materialValues(), this::materialLabel);
+        materialControl.setOptionRenderer((graphics, id, x, y, width, height, selected) -> {
+            ResourceLocation texture = OverlayTextureCatalog.textureFor(targetProfile.style, id);
+            if (texture != null) graphics.blit(texture, x + 3, y + 3, 0, 0, 14, 14, 14, 14);
+        });
         addRenderableWidget(materialControl.button());
-        configPanel.add(new NfiConfigRow(Component.translatable("screen.neo_favorite_items.material_label"),
+        configPanel.add(new NfiConfigRow(I18n.format("screen.neo_favorite_items.material_label"),
             materialControl.group(), List.of(materialControl.button())));
         configPanel.endSection();
 
-        configPanel.beginSection(Component.translatable("screen.neo_favorite_items.group.color"));
+        configPanel.beginSection(I18n.format("screen.neo_favorite_items.group.color"));
 
-        colorModeControl = new NfiCycleButton<>(0, 0, 1, 20, colorModeBinding(targetProfile), COLOR_MODES,
-            value -> Component.translatable("screen.neo_favorite_items.color_mode." + value.name().toLowerCase(java.util.Locale.ROOT)));
-        colorModeControl.setTooltipFactory(value -> Component.translatable(
+        NfiCycleButton<OverlayColorMode> colorModeControl = new NfiCycleButton<>(0, 0, 1, 20, colorModeBinding(targetProfile), COLOR_MODES,
+            value -> I18n.format("screen.neo_favorite_items.color_mode." + value.name().toLowerCase(java.util.Locale.ROOT)));
+        colorModeControl.setTooltipFactory(value -> I18n.format(
             "screen.neo_favorite_items.color_mode.tooltip." + value.name().toLowerCase(java.util.Locale.ROOT)));
-        addRow(configPanel, Component.translatable("screen.neo_favorite_items.color_mode_label"), colorModeControl.widget());
+        addRow(configPanel, I18n.format("screen.neo_favorite_items.color_mode_label"), colorModeControl.widget());
 
-        colorPicker = new NfiColorPicker(font, 0, 0, 1, colorBinding(targetProfile));
+        NfiColorPicker colorPicker = new NfiColorPicker(fontRenderer, 0, 0, 1, colorBinding(targetProfile));
         colorPicker.setWidth(configPanel.controlWidth());
-        configPanel.add(new NfiConfigRow(Component.translatable("screen.neo_favorite_items.color_label"),
+        configPanel.add(new NfiConfigRow(I18n.format("screen.neo_favorite_items.color_label"),
             colorPicker.group(), List.of(colorPicker.button())));
         addRenderableWidget(colorPicker.button());
-        colorPicker.allPopupWidgets().forEach(this::addRenderableWidget);
 
+        NfiCycleButton<OverlayProfileConfig.OpacityBehavior> opacityBehaviorControl = null;
         if (profileTab == PreviewMode.CTRL) {
             opacityBehaviorControl = new NfiCycleButton<>(0, 0, 1, 20, opacityBehaviorBinding(targetProfile), OPACITY_BEHAVIORS,
-                value -> Component.translatable("screen.neo_favorite_items.opacity_behavior." + value.name().toLowerCase(java.util.Locale.ROOT)));
-            addRow(configPanel, Component.translatable("screen.neo_favorite_items.opacity_behavior_label"), opacityBehaviorControl.widget());
-        } else {
-            opacityBehaviorControl = null;
+                value -> I18n.format("screen.neo_favorite_items.opacity_behavior." + value.name().toLowerCase(java.util.Locale.ROOT)));
+            addRow(configPanel, I18n.format("screen.neo_favorite_items.opacity_behavior_label"), opacityBehaviorControl.widget());
         }
 
-        opacitySlider = new NfiSlider(0, 0, 1, 20, 0.0D, 1.0D, opacityBinding(targetProfile),
-            value -> Component.translatable("screen.neo_favorite_items.opacity", Math.round(value * 100.0D)));
-        addRow(configPanel, Component.translatable("screen.neo_favorite_items.opacity_label"), opacitySlider);
+        NfiSlider opacitySlider = new NfiSlider(0, 0, 1, 20, 0.0D, 1.0D, opacityBinding(targetProfile),
+            value -> I18n.format("screen.neo_favorite_items.opacity", Math.round(value * 100.0D)));
+        addRow(configPanel, I18n.format("screen.neo_favorite_items.opacity_label"), opacitySlider);
 
         configPanel.endSection();
 
-        configPanel.beginSection(Component.translatable("screen.neo_favorite_items.group.geometry"));
+        configPanel.beginSection(I18n.format("screen.neo_favorite_items.group.geometry"));
 
-        anchorControl = new NfiCycleButton<>(0, 0, 1, 20, anchorBinding(targetProfile), ANCHORS,
-            value -> Component.translatable("screen.neo_favorite_items.anchor." + value.name().toLowerCase(java.util.Locale.ROOT)));
-        addRow(configPanel, Component.translatable("screen.neo_favorite_items.anchor_label"), anchorControl.widget());
+        NfiCycleButton<OverlayPlacement.Anchor> anchorControl = new NfiCycleButton<>(0, 0, 1, 20, anchorBinding(targetProfile), ANCHORS,
+            value -> I18n.format("screen.neo_favorite_items.anchor." + value.name().toLowerCase(java.util.Locale.ROOT)));
+        addRow(configPanel, I18n.format("screen.neo_favorite_items.anchor_label"), anchorControl.widget());
 
-        offsetXControl = numberField(offsetXBinding(targetProfile));
-        offsetYControl = numberField(offsetYBinding(targetProfile));
-        widthControl = numberField(widthBinding(targetProfile));
-        heightControl = numberField(heightBinding(targetProfile));
-        scaleControl = numberField(scaleBinding(targetProfile));
-        rotationControl = numberField(rotationBinding(targetProfile));
-        zIndexControl = numberField(zIndexBinding(targetProfile));
-        overflowControl = new NfiToggle(0, 0, 1, 20, overflowBinding(targetProfile), value -> Component.translatable(value ? "options.on" : "options.off"));
-        clipControl = new NfiToggle(0, 0, 1, 20, clipBinding(targetProfile), value -> Component.translatable(value ? "options.on" : "options.off"));
+        NfiNumberField<Float> offsetXControl = numberField(offsetXBinding(targetProfile));
+        NfiNumberField<Float> offsetYControl = numberField(offsetYBinding(targetProfile));
+        NfiNumberField<Float> widthControl = numberField(widthBinding(targetProfile));
+        NfiNumberField<Float> heightControl = numberField(heightBinding(targetProfile));
+        NfiNumberField<Float> scaleControl = numberField(scaleBinding(targetProfile));
+        NfiNumberField<Float> rotationControl = numberField(rotationBinding(targetProfile));
+        NfiNumberField<Float> zIndexControl = numberField(zIndexBinding(targetProfile));
+        NfiToggle overflowControl = new NfiToggle(0, 0, 1, 20, overflowBinding(targetProfile), value -> I18n.format(value ? "options.on" : "options.off"));
+        NfiToggle clipControl = new NfiToggle(0, 0, 1, 20, clipBinding(targetProfile), value -> I18n.format(value ? "options.on" : "options.off"));
         int pairWidth = Math.max(1, (configPanel.controlWidth() - 8) / 2);
         offsetXControl.widget().setWidth(pairWidth);
         offsetYControl.widget().setWidth(pairWidth);
@@ -336,24 +318,24 @@ public final class NeoFavoriteItemsConfigScreen extends Screen {
         NfiWidgetGroup offsetGroup = new NfiWidgetGroup(0, 0);
         offsetGroup.addRelative(offsetXControl.widget(), 0, 0);
         offsetGroup.addRelative(offsetYControl.widget(), pairWidth + 8, 0);
-        addRow(configPanel, Component.translatable("screen.neo_favorite_items.offset"), offsetGroup,
+        addRow(configPanel, I18n.format("screen.neo_favorite_items.offset"), offsetGroup,
             List.of(offsetXControl.widget(), offsetYControl.widget()));
         NfiWidgetGroup sizeGroup = new NfiWidgetGroup(0, 0);
         sizeGroup.addRelative(widthControl.widget(), 0, 0);
         sizeGroup.addRelative(heightControl.widget(), pairWidth + 8, 0);
-        addRow(configPanel, Component.translatable("screen.neo_favorite_items.render_size"), sizeGroup,
+        addRow(configPanel, I18n.format("screen.neo_favorite_items.render_size"), sizeGroup,
             List.of(widthControl.widget(), heightControl.widget()));
-        addRow(configPanel, Component.translatable("screen.neo_favorite_items.scale"), scaleControl.widget());
-        addRow(configPanel, Component.translatable("screen.neo_favorite_items.rotation"), rotationControl.widget());
-        addRow(configPanel, Component.translatable("screen.neo_favorite_items.z_index"), zIndexControl.widget());
+        addRow(configPanel, I18n.format("screen.neo_favorite_items.scale"), scaleControl.widget());
+        addRow(configPanel, I18n.format("screen.neo_favorite_items.rotation"), rotationControl.widget());
+        addRow(configPanel, I18n.format("screen.neo_favorite_items.z_index"), zIndexControl.widget());
         configPanel.endSection();
 
-        configPanel.beginSection(Component.translatable("screen.neo_favorite_items.group.bounds"));
-        addRow(configPanel, Component.translatable("screen.neo_favorite_items.overflow"), overflowControl.widget());
-        addRow(configPanel, Component.translatable("screen.neo_favorite_items.clip"), clipControl.widget());
+        configPanel.beginSection(I18n.format("screen.neo_favorite_items.group.bounds"));
+        addRow(configPanel, I18n.format("screen.neo_favorite_items.overflow"), overflowControl.widget());
+        addRow(configPanel, I18n.format("screen.neo_favorite_items.clip"), clipControl.widget());
         configPanel.endSection();
 
-        layerControls.put(targetProfile, new LayerControlSet(styleControl, materialControl, colorModeControl,
+        layerControls.put(targetProfile, new LayerControlSet(assetsButton, styleControl, materialControl, colorModeControl,
             opacityBehaviorControl, anchorControl, opacitySlider, colorPicker, offsetXControl, offsetYControl,
             widthControl, heightControl, scaleControl, rotationControl, zIndexControl, overflowControl, clipControl));
 
@@ -366,31 +348,31 @@ public final class NeoFavoriteItemsConfigScreen extends Screen {
             markDirty();
             updateLogicDependencies();
         });
-        addRow(configPanel, Component.translatable("screen.neo_favorite_items.logic.visual_feedback"), showVisualFeedbackControl.widget());
-        addRow(configPanel, Component.translatable("screen.neo_favorite_items.logic.sound_feedback"), playSoundFeedbackControl.widget());
+        addRow(configPanel, I18n.format("screen.neo_favorite_items.logic.visual_feedback"), showVisualFeedbackControl.widget());
+        addRow(configPanel, I18n.format("screen.neo_favorite_items.logic.sound_feedback"), playSoundFeedbackControl.widget());
 
         int soundWidth = configPanel.controlWidth();
-        feedbackSoundControl = new NfiSearchDropdown<>(font, 0, 0, soundWidth,
+        feedbackSoundControl = new NfiSearchDropdown<>(fontRenderer, 0, 0, soundWidth,
             NfiValueBinding.unchecked(() -> feedbackSoundDraft, value -> feedbackSoundDraft = value,
                 () -> new NeoFavoriteItemsConfig().feedback.feedbackSound, this::markDirty),
             value -> value == null ? "" : value, java.util.function.Function.identity(),
             this::soundIdPage, NfiSearchDropdown.Options.searchableLazyQuery(),
-            Component.translatable("screen.neo_favorite_items.no_more"));
+            I18n.format("screen.neo_favorite_items.no_more"));
         feedbackSoundControl.setOptionAction(NfiCanvases.PLAY, this::previewSound);
         feedbackSoundControl.setOptionTooltipFactory(this::soundSubtitle);
-        addRow(configPanel, Component.translatable("screen.neo_favorite_items.logic.sound_id"),
+        addRow(configPanel, I18n.format("screen.neo_favorite_items.logic.sound_id"),
             feedbackSoundControl.group(), feedbackSoundControl.widgets());
 
         feedbackVolumeControl = new NfiSlider(0, 0, 1, 20, 0.0D, 1.0D,
             NfiValueBinding.unchecked(() -> (double) feedbackVolumeDraft, value -> feedbackVolumeDraft = value.floatValue(),
                 () -> 0.5D, this::markDirty),
-            value -> Component.translatable("screen.neo_favorite_items.logic.volume_value", Math.round(value * 100.0D)));
+            value -> I18n.format("screen.neo_favorite_items.logic.volume_value", Math.round(value * 100.0D)));
         feedbackPitchControl = new NfiSlider(0, 0, 1, 20, 0.0D, 2.0D,
             NfiValueBinding.unchecked(() -> (double) feedbackPitchDraft, value -> feedbackPitchDraft = value.floatValue(),
                 () -> 1.0D, this::markDirty),
-            value -> Component.translatable("screen.neo_favorite_items.logic.pitch_value", String.format(java.util.Locale.ROOT, "%.2f", value)));
-        addRow(configPanel, Component.translatable("screen.neo_favorite_items.logic.volume"), feedbackVolumeControl);
-        addRow(configPanel, Component.translatable("screen.neo_favorite_items.logic.pitch"), feedbackPitchControl);
+            value -> I18n.format("screen.neo_favorite_items.logic.pitch_value", String.format(java.util.Locale.ROOT, "%.2f", value)));
+        addRow(configPanel, I18n.format("screen.neo_favorite_items.logic.volume"), feedbackVolumeControl);
+        addRow(configPanel, I18n.format("screen.neo_favorite_items.logic.pitch"), feedbackPitchControl);
         soundDependentControls.clear();
         soundDependentControls.addAll(feedbackSoundControl.widgets());
         soundDependentControls.add(feedbackVolumeControl);
@@ -420,7 +402,7 @@ public final class NeoFavoriteItemsConfigScreen extends Screen {
         var moveBehavior = new NfiCycleButton<>(0, 0, 1, 20,
             NfiValueBinding.unchecked(() -> serverRulesDraft.moveBehavior, value -> serverRulesDraft.moveBehavior = value,
                 () -> NeoFavoriteItemsConfig.SlotMoveBehavior.STAY_AT_POSITION, this::markDirty),
-            MOVE_BEHAVIORS, value -> Component.translatable("screen.neo_favorite_items.server.move_behavior." + value.name().toLowerCase(java.util.Locale.ROOT)));
+            MOVE_BEHAVIORS, value -> I18n.format("screen.neo_favorite_items.server.move_behavior." + value.name().toLowerCase(java.util.Locale.ROOT)));
         addServerRow("move_behavior", moveBehavior.widget());
         addServerToggle("preserve_on_death", () -> serverRulesDraft.preserveLockedSlotContents,
             value -> serverRulesDraft.preserveLockedSlotContents = value);
@@ -430,12 +412,12 @@ public final class NeoFavoriteItemsConfigScreen extends Screen {
         updateServerDependencies();
     }
 
-    private void addRow(NfiConfigPanel panel, Component label, AbstractWidget widget) {
+    private void addRow(NfiConfigPanel panel, String label, NfiWidget widget) {
         addRenderableWidget(widget);
         panel.add(new NfiConfigRow(label, widget));
     }
 
-    private void addRow(NfiConfigPanel panel, Component label, NfiWidgetGroup group, List<AbstractWidget> widgets) {
+    private void addRow(NfiConfigPanel panel, String label, NfiWidgetGroup group, List<NfiWidget> widgets) {
         widgets.forEach(this::addRenderableWidget);
         panel.add(new NfiConfigRow(label, group, widgets));
     }
@@ -443,16 +425,8 @@ public final class NeoFavoriteItemsConfigScreen extends Screen {
     private void clearPageControlReferences() {
         layerControls.clear();
         profileTabs = null;
-        styleControl = null;
-        materialControl = null;
-        colorModeControl = null;
         themeControl = null;
-        opacityBehaviorControl = null;
-        anchorControl = null;
         previewModeControl = null;
-        opacitySlider = null;
-        colorPicker = null;
-        assetsButton = null;
         feedbackSoundControl = null;
         soundDependentControls.clear();
         serverRuleControls.clear();
@@ -467,15 +441,15 @@ public final class NeoFavoriteItemsConfigScreen extends Screen {
             });
     }
 
-    private Component pageLabel(ConfigPage page) {
-        return Component.translatable("screen.neo_favorite_items.page." + page.name().toLowerCase(java.util.Locale.ROOT));
+    private String pageLabel(ConfigPage page) {
+        return I18n.format("screen.neo_favorite_items.page." + page.name().toLowerCase(java.util.Locale.ROOT));
     }
 
     private NfiToggle toggle(java.util.function.Supplier<Boolean> getter,
                              java.util.function.Consumer<Boolean> setter, Runnable changed) {
         return new NfiToggle(0, 0, 1, 20,
             NfiValueBinding.unchecked(getter, setter, () -> false, changed),
-            value -> Component.translatable(value ? "options.on" : "options.off"));
+            value -> I18n.format(value ? "options.on" : "options.off"));
     }
 
     private NfiToggle serverToggle(java.util.function.Supplier<Boolean> getter,
@@ -491,8 +465,8 @@ public final class NeoFavoriteItemsConfigScreen extends Screen {
         addServerRow(key, serverToggle(getter, setter, () -> {}).widget());
     }
 
-    private void addServerRow(String key, AbstractWidget widget) {
-        addRow(configPanel, Component.translatable("screen.neo_favorite_items.server." + key), widget);
+    private void addServerRow(String key, NfiWidget widget) {
+        addRow(configPanel, I18n.format("screen.neo_favorite_items.server." + key), widget);
     }
 
     private void updateLogicDependencies() {
@@ -509,7 +483,7 @@ public final class NeoFavoriteItemsConfigScreen extends Screen {
     private NfiValueBinding<PreviewMode> profileBinding() {
         return NfiValueBinding.unchecked(
             () -> profileTab,
-            value -> profileTab = value,
+            value -> { profileTab = value; layerIndex = 0; },
             () -> PreviewMode.NORMAL,
             this::rebuildRenderingPage
         );
@@ -551,7 +525,7 @@ public final class NeoFavoriteItemsConfigScreen extends Screen {
 
     private String materialLabel(String id) {
         var style = OverlayTextureCatalog.presetStyle(id);
-        if (OverlayTextureCatalog.NO_MATERIAL.equals(id)) return Component.translatable("screen.neo_favorite_items.material_mode.no_material").getString();
+        if (OverlayTextureCatalog.NO_MATERIAL.equals(id)) return I18n.format("screen.neo_favorite_items.material_mode.no_material");
         if (style != null) return "*" + style.name() + "*";
         if (id != null && id.startsWith("preset:")) {
             return "*" + id.substring("preset:".length()).toUpperCase(java.util.Locale.ROOT) + "*";
@@ -570,7 +544,7 @@ public final class NeoFavoriteItemsConfigScreen extends Screen {
     }
 
     private NfiNumberField<Float> numberField(NfiValueBinding<Float> binding) {
-        return new NfiNumberField<Float>(font, 0, 0, 1, 20, Component.empty(), binding, Float::parseFloat, value -> value.toString());
+        return new NfiNumberField<Float>(fontRenderer, 0, 0, 1, 20, "", binding, Float::parseFloat, value -> value.toString());
     }
 
     private NfiValueBinding<Float> floatBinding(java.util.function.Supplier<Float> getter,
@@ -578,7 +552,7 @@ public final class NeoFavoriteItemsConfigScreen extends Screen {
                                                 float fallback, float min) {
         return new NfiValueBinding<>(getter, setter, () -> fallback, value -> value != null && Float.isFinite(value) && value >= min
             ? mycraft.yuyears.neofavoriteitems.client.ui.binding.NfiValidationResult.ok()
-            : mycraft.yuyears.neofavoriteitems.client.ui.binding.NfiValidationResult.error(Component.translatable("screen.neo_favorite_items.invalid_number")), this::markDirty);
+            : mycraft.yuyears.neofavoriteitems.client.ui.binding.NfiValidationResult.error(I18n.format("screen.neo_favorite_items.invalid_number")), this::markDirty);
     }
 
     private NfiValueBinding<Float> offsetXBinding(OverlayProfileConfig p) { return floatBinding(() -> p.offsetX, v -> p.offsetX = v, 0.0f, -1024.0f); }
@@ -595,13 +569,6 @@ public final class NeoFavoriteItemsConfigScreen extends Screen {
     private NfiValueBinding<Boolean> overflowBinding(OverlayProfileConfig p) { return NfiValueBinding.unchecked(() -> p.allowOverflow, v -> p.allowOverflow = v, () -> false, this::markDirty); }
     private NfiValueBinding<Boolean> clipBinding(OverlayProfileConfig p) { return NfiValueBinding.unchecked(() -> p.clipToSlot, v -> p.clipToSlot = v, () -> false, this::markDirty); }
 
-    private void syncGeometryControls() {
-        if (offsetXControl == null) return;
-        offsetXControl.syncFromBinding(); offsetYControl.syncFromBinding(); widthControl.syncFromBinding();
-        heightControl.syncFromBinding(); scaleControl.syncFromBinding(); rotationControl.syncFromBinding();
-        zIndexControl.syncFromBinding(); overflowControl.syncFromBinding(); clipControl.syncFromBinding();
-    }
-
     private void resetActivePage() {
         if (configPage == ConfigPage.RENDERING) {
             OverlayProfileConfig defaultProfile = switch (profileTab) {
@@ -610,7 +577,7 @@ public final class NeoFavoriteItemsConfigScreen extends Screen {
                 case ALT -> OverlayProfileConfig.defaultLockable();
                 case UNLOCKABLE -> OverlayProfileConfig.defaultUnlockable();
             };
-            activeLayers().set(Math.clamp(layerIndex, 0, activeLayers().size() - 1), defaultProfile);
+            activeProfile().copyFrom(defaultProfile);
             syncDraftLegacyProfiles();
             syncControls();
         } else if (configPage == ConfigPage.CLIENT_LOGIC) {
@@ -669,10 +636,13 @@ public final class NeoFavoriteItemsConfigScreen extends Screen {
     }
 
     private void markDirty() {
-        if (configPage != ConfigPage.SERVER_RULES) {
-            applyClientDraftToConfig();
-            ConfigManager.getInstance().markRuntimeConfigChanged();
+        if (configPage == ConfigPage.SERVER_RULES) {
+            editedServer = true;
+            return;
         }
+        editedClient = true;
+        applyClientDraftToConfig();
+        ConfigManager.getInstance().markRuntimeConfigChanged();
         ConfigManager.getInstance().setDraftDirty(true);
         lastDraftMutationNanos = System.nanoTime();
     }
@@ -681,7 +651,7 @@ public final class NeoFavoriteItemsConfigScreen extends Screen {
         List<OverlayProfileConfig> layers = activeLayers();
         // Stable outer container keeps Layer nodes and add action in one tree branch.
         NfiConfigSection layerList = configPanel.beginSection(
-            Component.translatable("screen.neo_favorite_items.layer_label"),
+            I18n.format("screen.neo_favorite_items.layer_label"),
             "layer-list." + profileTab.name().toLowerCase(java.util.Locale.ROOT));
         layerList.setExpandedSilently(true);
         // Each layer is a child section; selected layer owns the editable groups.
@@ -689,9 +659,9 @@ public final class NeoFavoriteItemsConfigScreen extends Screen {
             final int target = i;
             String key = "layer." + profileTab.name().toLowerCase(java.util.Locale.ROOT) + "." + i;
             NfiConfigSection layerSection = configPanel.beginSection(
-                Component.translatable("screen.neo_favorite_items.layer.name", i + 1), key);
+                I18n.format("screen.neo_favorite_items.layer.name", i + 1), key);
             if (i > 0) {
-                NfiButton remove = new NfiButton(0, 0, 20, 20, Component.literal("x"), ignored -> removeLayer(target));
+                NfiButton remove = new NfiButton(0, 0, 20, 20, ("x"), ignored -> removeLayer(target));
                 remove.setPlain(true);
                 layerSection.setTrailingWidget(remove);
             }
@@ -713,7 +683,7 @@ public final class NeoFavoriteItemsConfigScreen extends Screen {
         }
         if (layers.size() < OverlayLayerList.MAX_LAYERS) {
             NfiButton add = new NfiButton(0, 0, configPanel.controlWidth(), 20,
-                Component.translatable("screen.neo_favorite_items.add_layer"), ignored -> addLayer());
+                I18n.format("screen.neo_favorite_items.add_layer"), ignored -> addLayer());
             addRenderableWidget(add);
             configPanel.addLeftWidget(add);
         }
@@ -766,7 +736,7 @@ public final class NeoFavoriteItemsConfigScreen extends Screen {
         layerControls.values().stream().map(LayerControlSet::material)
             .filter(java.util.Objects::nonNull).forEach(NfiDropdown::close);
         if (feedbackSoundControl != null) feedbackSoundControl.close();
-        if (colorPicker != null) colorPicker.close();
+        layerControls.values().forEach(controls -> controls.colorPicker().close());
         setFocused(null);
         dropdownCapturedMouse = false;
     }
@@ -785,8 +755,6 @@ public final class NeoFavoriteItemsConfigScreen extends Screen {
     }
 
     private void rebuildWidgetsNow() {
-        DebugLogger.debug("UI-DIAG rebuild begin screen={} panel={}", System.identityHashCode(this),
-            configPanel == null ? 0 : System.identityHashCode(configPanel));
         rebuildRequested = false;
         if (configPanel != null) configPanel.hideAllSectionWidgets();
         clearWidgets();
@@ -828,7 +796,7 @@ public final class NeoFavoriteItemsConfigScreen extends Screen {
         ConfigManager.getInstance().reload();
         ServerConfigAccess.request();
         openedSnapshot = null;
-        autoSavedDraft = false;
+        autoSavedDraft = editedClient = editedServer = false;
         loadDraft();
         rebuildRenderingPage();
     }
@@ -836,10 +804,10 @@ public final class NeoFavoriteItemsConfigScreen extends Screen {
     private void applyAndClose() {
         applyClientDraftToConfig();
         ConfigManager.getInstance().saveClientConfig();
-        if (serverRulesDraft != null && ServerConfigAccess.canEdit()) {
+        if (editedServer && serverRulesDraft != null && ServerConfigAccess.canEdit()) {
             ServerConfigAccess.submit(serverRulesDraft.toSnapshot());
         }
-        autoSavedDraft = false;
+        autoSavedDraft = editedClient = editedServer = false;
         ConfigManager.getInstance().setDraftDirty(false);
         onClose();
     }
@@ -879,12 +847,18 @@ public final class NeoFavoriteItemsConfigScreen extends Screen {
     @Override
     public void onClose() {
         stopSoundPreview();
-        if (autoSavedDraft && openedSnapshot != null) {
-            openedSnapshot.restore(ConfigManager.getInstance().getConfig());
-            ConfigManager.getInstance().saveClientConfig();
+        if (editedClient && openedSnapshot != null) {
+            ConfigManager manager = ConfigManager.getInstance();
+            if (manager.isExternalChangeDetected()) {
+                manager.reload();
+            } else {
+                openedSnapshot.restore(manager.getConfig());
+                if (autoSavedDraft) manager.saveClientConfig();
+                else manager.markRuntimeConfigChanged();
+            }
         }
         ConfigManager.getInstance().setDraftDirty(false);
-        minecraft.setScreen(previousScreen);
+        mc.displayGuiScreen(previousScreen);
     }
 
     private static final class ClientDraftSnapshot {
@@ -933,7 +907,8 @@ public final class NeoFavoriteItemsConfigScreen extends Screen {
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
-        if (colorPicker != null && colorPicker.isOpen()) {
+        NfiColorPicker colorPicker = openPicker();
+        if (colorPicker != null) {
             boolean handled = colorPicker.mouseClicked(mouseX, mouseY, button);
             setFocused(colorPicker.activePopupWidget());
             if (!handled) setFocused(null);
@@ -962,16 +937,16 @@ public final class NeoFavoriteItemsConfigScreen extends Screen {
                 material.mouseClicked(mouseX, mouseY, button);
                 if (!material.isOpen()) material.open();
                 material.layoutPopup(height);
-            dropdownCapturedMouse = material.isOpen();
-            if (feedbackSoundControl != null) feedbackSoundControl.close();
-            setFocused(material.button());
-            return true;
+                dropdownCapturedMouse = material.isOpen();
+                if (feedbackSoundControl != null) feedbackSoundControl.close();
+                setFocused(material.button());
+                return true;
             }
         }
         if (feedbackSoundControl != null && feedbackSoundControl.trigger().visible && feedbackSoundControl.trigger().active
             && feedbackSoundControl.mouseClicked(mouseX, mouseY, button)) {
             dropdownCapturedMouse = feedbackSoundControl.isOpen();
-            if (materialControl != null) materialControl.close();
+            layerControls.values().forEach(controls -> controls.material().close());
             focusFeedbackSoundControl();
             return true;
         }
@@ -997,7 +972,8 @@ public final class NeoFavoriteItemsConfigScreen extends Screen {
 
     @Override
     public boolean mouseReleased(double mouseX, double mouseY, int button) {
-        if (colorPicker != null && colorPicker.isOpen()) return colorPicker.mouseReleased(mouseX, mouseY, button);
+        NfiColorPicker colorPicker = openPicker();
+        if (colorPicker != null) return colorPicker.mouseReleased(mouseX, mouseY, button);
         if (dropdownCapturedMouse) {
             dropdownCapturedMouse = false;
             return true;
@@ -1007,21 +983,23 @@ public final class NeoFavoriteItemsConfigScreen extends Screen {
 
     @Override
     public boolean mouseDragged(double mouseX, double mouseY, int button, double dragX, double dragY) {
-        if (colorPicker != null && colorPicker.isOpen()) return colorPicker.mouseDragged(mouseX, mouseY, button, dragX, dragY);
+        NfiColorPicker colorPicker = openPicker();
+        if (colorPicker != null) return colorPicker.mouseDragged(mouseX, mouseY, button, dragX, dragY);
         if (dropdownCapturedMouse) return true;
         return super.mouseDragged(mouseX, mouseY, button, dragX, dragY);
     }
 
     @Override
-    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
-        if (keyCode == 256 && colorPicker != null && colorPicker.isOpen()) {
+    public boolean keyPressed(int keyCode, char character) {
+        NfiColorPicker colorPicker = openPicker();
+        if (keyCode == Keyboard.KEY_ESCAPE && colorPicker != null) {
             colorPicker.close();
             return true;
         }
         if (layerControls.values().stream().map(LayerControlSet::material)
             .filter(java.util.Objects::nonNull).anyMatch(control -> control.keyPressed(keyCode))) return true;
         if (feedbackSoundControl != null && feedbackSoundControl.keyPressed(keyCode)) return true;
-        return super.keyPressed(keyCode, scanCode, modifiers);
+        return super.keyPressed(keyCode, character);
     }
 
     @Override
@@ -1044,7 +1022,7 @@ public final class NeoFavoriteItemsConfigScreen extends Screen {
         if (configPanel != null && configPanel.mouseScrolled(mouseX, mouseY, verticalDelta)) {
             layerControls.values().stream().map(LayerControlSet::material)
                 .filter(java.util.Objects::nonNull).forEach(control -> { control.close(); control.layoutPopup(height); });
-            if (colorPicker != null) colorPicker.close();
+            layerControls.values().forEach(controls -> controls.colorPicker().close());
             return true;
         }
         return super.mouseScrolled(mouseX, mouseY, horizontalDelta, verticalDelta);
@@ -1053,19 +1031,20 @@ public final class NeoFavoriteItemsConfigScreen extends Screen {
     private void refreshAssets() {
         var registry = PlatformFavoriteSupport.getCustomAssetRegistry();
         if (registry == null) {
-            assetSummary = Component.translatable("screen.neo_favorite_items.assets_unavailable").getString();
+            assetSummary = I18n.format("screen.neo_favorite_items.assets_unavailable");
             return;
         }
         var textureRefresh = PlatformFavoriteSupport.refreshCustomTextures();
+        drawEngine.clearTextureCache();
         var entries = textureRefresh == null ? registry.refresh() : textureRefresh.entries();
         assetSummary = entries.isEmpty()
-            ? Component.translatable("screen.neo_favorite_items.assets_none").getString()
-            : Component.translatable("screen.neo_favorite_items.assets_count", entries.size()).getString();
-        if (assetsButton != null) {
-            assetsButton.setMessage(Component.translatable("screen.neo_favorite_items.refresh_assets_count", entries.size()));
-        }
+            ? I18n.format("screen.neo_favorite_items.assets_none")
+            : I18n.format("screen.neo_favorite_items.assets_count", entries.size());
+        String message = I18n.format("screen.neo_favorite_items.refresh_assets_count", entries.size());
+        layerControls.values().forEach(controls -> controls.refresh().setMessage(message));
         layerControls.values().stream().map(LayerControlSet::material)
             .filter(java.util.Objects::nonNull).forEach(control -> { control.setValues(materialValues()); control.layoutPopup(height); });
+        syncMaterialControlAvailability();
     }
 
     private void syncMaterialPopupBounds() {
@@ -1095,19 +1074,26 @@ public final class NeoFavoriteItemsConfigScreen extends Screen {
     }
 
     private void syncMaterialControlAvailability() {
-        LayerControlSet controls = layerControls.get(activeProfile());
-        if (controls == null || controls.material() == null) return;
-        boolean enabled = activeProfile().materialMode == OverlayMaterialMode.MATERIAL;
-        controls.material().button().active = enabled;
-        if (!enabled) controls.material().close();
+        layerControls.forEach((profile, controls) -> {
+            boolean enabled = profile.materialMode == OverlayMaterialMode.MATERIAL;
+            controls.material().button().active = enabled;
+            if (!enabled) controls.material().close();
+        });
     }
 
-    private Component profileLabel(PreviewMode mode) {
+    private NfiColorPicker openPicker() {
+        for (LayerControlSet layer : layerControls.values()) {
+            if (layer.colorPicker().isOpen()) return layer.colorPicker();
+        }
+        return null;
+    }
+
+    private String profileLabel(PreviewMode mode) {
         return switch (mode) {
-            case NORMAL -> Component.translatable("screen.neo_favorite_items.tab.normal");
-            case CTRL -> Component.translatable("screen.neo_favorite_items.tab.ctrl");
-            case ALT -> Component.translatable("screen.neo_favorite_items.tab.alt_lock");
-            case UNLOCKABLE -> Component.translatable("screen.neo_favorite_items.tab.alt_unlock");
+            case NORMAL -> I18n.format("screen.neo_favorite_items.tab.normal");
+            case CTRL -> I18n.format("screen.neo_favorite_items.tab.ctrl");
+            case ALT -> I18n.format("screen.neo_favorite_items.tab.alt_lock");
+            case UNLOCKABLE -> I18n.format("screen.neo_favorite_items.tab.alt_unlock");
         };
     }
 
@@ -1117,13 +1103,13 @@ public final class NeoFavoriteItemsConfigScreen extends Screen {
     }
 
     @Override
-    public void render(GuiGraphics graphics, int mouseX, int mouseY, float delta) {
+    public void render(NfiGraphics graphics, int mouseX, int mouseY, float delta) {
+        NfiColorPicker colorPicker = openPicker();
         NfiUiRenderer.setTheme(theme);
-        renderBlurredBackground(delta);
         boolean stateRequiresRebuild = rebuildRequested;
         if (observedServerAccessRevision != ServerConfigAccess.revision()) {
             observedServerAccessRevision = ServerConfigAccess.revision();
-            if (ServerConfigAccess.snapshot() != null) {
+            if (!editedServer && ServerConfigAccess.snapshot() != null) {
                 serverRulesDraft = ServerRulesDraft.from(ServerConfigAccess.snapshot());
             }
             if (configPage == ConfigPage.SERVER_RULES && !ServerConfigAccess.canEdit()) {
@@ -1133,6 +1119,8 @@ public final class NeoFavoriteItemsConfigScreen extends Screen {
         }
         var config = ConfigManager.getInstance().getConfig();
         if (!ConfigManager.getInstance().isDraftDirty() && draftDiffersFrom(config)) {
+            openedSnapshot = null;
+            editedClient = autoSavedDraft = false;
             loadDraft();
             stateRequiresRebuild = true;
         }
@@ -1140,27 +1128,27 @@ public final class NeoFavoriteItemsConfigScreen extends Screen {
         syncMaterialPopupBounds();
         graphics.fill(0, 0, width, height, 0x30101010);
         NfiUiRenderer.panel(graphics, contentLeft, 8, contentWidth, height - 16, theme.background);
-        NfiUiRenderer.centeredText(graphics, font, title, width / 2, 17, theme.text);
+        NfiUiRenderer.centeredText(graphics, fontRenderer, title, width / 2, 17, theme.text);
         if (configPage == ConfigPage.RENDERING) {
             NfiUiRenderer.divider(graphics, contentLeft + 10, 81, contentWidth - 20);
-            NfiUiRenderer.text(graphics, font, Component.translatable("screen.neo_favorite_items.preview"), contentLeft + 12, 96, theme.accent);
-            NfiUiRenderer.text(graphics, font, Component.translatable("screen.neo_favorite_items.assets", assetSummary), contentLeft + 12, 112, theme.text);
+            NfiUiRenderer.text(graphics, fontRenderer, I18n.format("screen.neo_favorite_items.preview"), contentLeft + 12, 96, theme.accent);
+            NfiUiRenderer.text(graphics, fontRenderer, I18n.format("screen.neo_favorite_items.assets", assetSummary), contentLeft + 12, 112, theme.text);
             renderPreview(graphics, previewX, previewY);
         } else {
             NfiUiRenderer.divider(graphics, contentLeft + 10, 57, contentWidth - 20);
         }
         if (ConfigManager.getInstance().isExternalChangeDetected()) {
-            NfiUiRenderer.text(graphics, font,
-                Component.translatable("screen.neo_favorite_items.external_change"),
+            NfiUiRenderer.text(graphics, fontRenderer,
+                I18n.format("screen.neo_favorite_items.external_change"),
                 contentLeft + 12, height - 44, 0xFFFFC857);
         }
         if (keepDraftButton != null) {
             keepDraftButton.visible = ConfigManager.getInstance().isExternalChangeDetected();
         }
         NfiUiRenderer.divider(graphics, contentLeft + 10, configTop - 5, contentWidth - 20);
-        configPanel.renderLabels(graphics, font, theme.text);
+        configPanel.renderLabels(graphics, fontRenderer, theme.text);
         NfiUiRenderer.divider(graphics, contentLeft + 10, configTop + configHeight + 3, contentWidth - 20);
-        boolean dropdownOpen = layerControls.values().stream().map(LayerControlSet::material)
+        boolean dropdownOpen = colorPicker != null || layerControls.values().stream().map(LayerControlSet::material)
             .filter(java.util.Objects::nonNull).anyMatch(NfiDropdown::isOpen)
             || feedbackSoundControl != null && feedbackSoundControl.isOpen();
         super.render(graphics, dropdownOpen ? Integer.MIN_VALUE : mouseX,
@@ -1169,15 +1157,16 @@ public final class NeoFavoriteItemsConfigScreen extends Screen {
             .filter(java.util.Objects::nonNull).filter(NfiDropdown::isOpen)
             .forEach(control -> control.renderPopup(graphics, mouseX, mouseY, delta));
         if (feedbackSoundControl != null) feedbackSoundControl.renderPopup(graphics, mouseX, mouseY, delta, height);
+        colorPicker = openPicker();
         if (colorPicker != null) {
-            colorPicker.layoutPopup(height);
+            colorPicker.layoutPopup(width, height);
             colorPicker.renderPopup(graphics, mouseX, mouseY, delta, theme.text);
         }
     }
 
     private NfiSearchDropdown.Page<String> soundIdPage(String query, int offset, int limit) {
         String needle = query == null ? "" : query.trim().toLowerCase(java.util.Locale.ROOT);
-        return new NfiSearchDropdown.Page<>(BuiltInRegistries.SOUND_EVENT.keySet().stream()
+        return new NfiSearchDropdown.Page<>(net.minecraftforge.fml.common.registry.ForgeRegistries.SOUND_EVENTS.getKeys().stream()
             .map(ResourceLocation::toString)
             .filter(id -> needle.isEmpty() || id.toLowerCase(java.util.Locale.ROOT).contains(needle))
             .sorted()
@@ -1186,33 +1175,34 @@ public final class NeoFavoriteItemsConfigScreen extends Screen {
             .toList());
     }
 
-    private Component soundSubtitle(String soundId) {
-        ResourceLocation id = ResourceLocation.tryParse(soundId);
+    private String soundSubtitle(String soundId) {
+        ResourceLocation id = ClientInteractionFeedback.soundId(soundId);
         if (id == null) return null;
-        var event = minecraft.getSoundManager().getSoundEvent(id);
-        return event == null ? null : event.getSubtitle();
+        var event = mc.getSoundHandler().getAccessor(id);
+        return event == null || event.getSubtitle() == null ? null : event.getSubtitle().getFormattedText();
     }
 
     private void previewSound(String soundId) {
-        long now = net.minecraft.Util.getMillis();
+        long now = Minecraft.getSystemTime();
         if (!soundPreviewReady(lastSoundPreviewAt, now)) return;
-        ResourceLocation id = ResourceLocation.tryParse(soundId);
+        ResourceLocation id = ClientInteractionFeedback.soundId(soundId);
         if (id == null) return;
-        BuiltInRegistries.SOUND_EVENT.getOptional(id).ifPresent(sound -> {
-            stopSoundPreview();
-            lastSoundPreviewAt = now;
-            lastSoundPreview = SimpleSoundInstance.forUI(
-                sound,
-                Math.clamp(feedbackPitchDraft, 0.0f, 2.0f),
-                Math.clamp(feedbackVolumeDraft, 0.0f, 1.0f)
-            );
-            minecraft.getSoundManager().play(lastSoundPreview);
-        });
+        stopSoundPreview();
+        lastSoundPreview = ClientInteractionFeedback.play(id, feedbackPitchDraft, feedbackVolumeDraft);
+        if (lastSoundPreview != null) lastSoundPreviewAt = now;
+    }
+
+    @Override
+    public void onGuiClosed() {
+        stopSoundPreview();
+        drawEngine.clearTextureCache();
+        ConfigManager.getInstance().setDraftDirty(false);
+        super.onGuiClosed();
     }
 
     private void stopSoundPreview() {
         if (lastSoundPreview == null) return;
-        minecraft.getSoundManager().stop(lastSoundPreview);
+        mc.getSoundHandler().stopSound(lastSoundPreview);
         lastSoundPreview = null;
     }
 
@@ -1244,10 +1234,10 @@ public final class NeoFavoriteItemsConfigScreen extends Screen {
         return true;
     }
 
-    private void renderPreview(GuiGraphics graphics, int x, int y) {
-        PreviewMode activeMode = Screen.hasControlDown()
+    private void renderPreview(NfiGraphics graphics, int x, int y) {
+        PreviewMode activeMode = ClientInput.bypassHeld()
             ? PreviewMode.CTRL
-            : Screen.hasAltDown() ? PreviewMode.ALT : previewMode;
+            : ClientInput.lockHeld() ? PreviewMode.ALT : previewMode;
         OverlayMode mode = switch (activeMode) {
             case CTRL -> OverlayMode.BYPASS_LOCKED;
             case ALT -> OverlayMode.LOCKABLE;
@@ -1263,13 +1253,11 @@ public final class NeoFavoriteItemsConfigScreen extends Screen {
                 graphics.fill(slotX, slotY, slotX + 18, slotY + 18, 0xFF8B8B8B);
                 graphics.fill(slotX + 1, slotY + 1, slotX + 17, slotY + 17, 0xFF373737);
                 if (row == 1 && column == 2) {
-                    graphics.renderItem(Items.DIAMOND.getDefaultInstance(), slotX + 1, slotY + 1);
-                    drawEngine.beginFrame();
-                    drawEngine.submit(
-                        SlotRenderTarget.standard(LogicalSlotIndex.of(0), true, slotX + 1, slotY + 1),
-                        draftRenderProfile(mode, activeMode)
-                    );
-                    drawEngine.render(graphics);
+                    var target = SlotRenderTarget.standard(LogicalSlotIndex.of(0), true, slotX + 1, slotY + 1);
+                    var profile = draftRenderProfile(mode, activeMode);
+                    drawEngine.renderOne(graphics, target, profile, OverlayRenderPhase.BELOW_ITEM);
+                    graphics.renderItem(new net.minecraft.item.ItemStack(Items.DIAMOND), slotX + 1, slotY + 1);
+                    drawEngine.renderOne(graphics, target, profile, OverlayRenderPhase.ABOVE_ITEM);
                 }
             }
         }

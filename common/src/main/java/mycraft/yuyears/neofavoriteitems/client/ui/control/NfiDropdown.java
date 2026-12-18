@@ -1,5 +1,9 @@
 package mycraft.yuyears.neofavoriteitems.client.ui.control;
 
+import net.minecraft.client.renderer.GlStateManager;
+import org.lwjgl.input.Keyboard;
+import mycraft.yuyears.neofavoriteitems.client.ui.NfiGraphics;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Function;
@@ -7,8 +11,6 @@ import mycraft.yuyears.neofavoriteitems.client.ui.NfiCanvas;
 import mycraft.yuyears.neofavoriteitems.client.ui.NfiUiRenderer;
 import mycraft.yuyears.neofavoriteitems.client.ui.binding.NfiValueBinding;
 import mycraft.yuyears.neofavoriteitems.client.ui.layout.NfiWidgetGroup;
-import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.network.chat.Component;
 
 public final class NfiDropdown<T> {
     private static final int ROW_HEIGHT = 20;
@@ -17,7 +19,7 @@ public final class NfiDropdown<T> {
     private static final int OPTION_ACTION_WIDTH = 24;
     private final NfiValueBinding<T> binding;
     private List<T> values;
-    private final Function<T, Component> labelFactory;
+    private final Function<T, String> labelFactory;
     private final NfiButton selectionButton;
     private final List<NfiButton> optionButtons = new ArrayList<>();
     private final List<NfiButton> optionActionButtons = new ArrayList<>();
@@ -30,16 +32,16 @@ public final class NfiDropdown<T> {
     private boolean popupAbove;
     private int popupLeft = Integer.MIN_VALUE;
     private int popupWidth;
-    private Component endMessage;
+    private String endMessage;
     private boolean allowEmptyOpen;
     private boolean endReached;
     private OptionRenderer<T> optionRenderer = (graphics, value, x, y, width, height, selected) -> {};
-    private Function<T, Component> optionTooltipFactory;
+    private Function<T, String> optionTooltipFactory;
     private OptionAction<T> optionAction;
     private NfiCanvas optionActionCanvas;
 
     public NfiDropdown(int x, int y, int width, int maxVisibleRows, NfiValueBinding<T> binding,
-                       List<T> values, Function<T, Component> labelFactory) {
+                       List<T> values, Function<T, String> labelFactory) {
         if (maxVisibleRows < 1) throw new IllegalArgumentException("maxVisibleRows must be positive");
         this.binding = binding;
         this.values = List.copyOf(values);
@@ -47,16 +49,16 @@ public final class NfiDropdown<T> {
         this.popupWidth = width;
         this.popupRowCapacity = maxVisibleRows;
         this.group = new NfiWidgetGroup(x, y);
-        this.selectionButton = new NfiButton(0, 0, width, ROW_HEIGHT, Component.empty(), ignored -> setOpen(!open));
+        this.selectionButton = new NfiButton(0, 0, width, ROW_HEIGHT, "", ignored -> setOpen(!open));
         selectionButton.setDropdown(true);
         group.addRelative(selectionButton, 0, 0);
         for (int slot = 0; slot < maxVisibleRows; slot++) {
             final int selectedSlot = slot;
-            NfiButton option = new NfiButton(0, 0, width, ROW_HEIGHT, Component.empty(), ignored -> selectVisible(selectedSlot));
+            NfiButton option = new NfiButton(0, 0, width, ROW_HEIGHT, "", ignored -> selectVisible(selectedSlot));
             optionButtons.add(option);
             group.addRelative(option, 0, ROW_HEIGHT + slot * ROW_HEIGHT);
             NfiButton action = new NfiButton(0, 0, OPTION_ACTION_WIDTH, ROW_HEIGHT,
-                Component.empty(), ignored -> runOptionAction(selectedSlot));
+                "", ignored -> runOptionAction(selectedSlot));
             action.setEmbeddedDropdownTrigger(true);
             action.setSilent(true);
             optionActionButtons.add(action);
@@ -97,7 +99,7 @@ public final class NfiDropdown<T> {
     }
 
     public void syncFromBinding() {
-        selectionButton.setMessage(values.isEmpty() ? Component.empty() : labelFactory.apply(binding.get()));
+        selectionButton.setMessage(values.isEmpty() ? "" : labelFactory.apply(binding.get()));
         refreshOptions();
     }
 
@@ -114,7 +116,7 @@ public final class NfiDropdown<T> {
             : optionRenderer;
     }
 
-    public void setOptionTooltipFactory(Function<T, Component> factory) {
+    public void setOptionTooltipFactory(Function<T, String> factory) {
         optionTooltipFactory = factory;
         refreshOptions();
     }
@@ -139,7 +141,7 @@ public final class NfiDropdown<T> {
         refreshOptions();
     }
 
-    public void setEndMessage(Component message) { endMessage = message; }
+    public void setEndMessage(String message) { endMessage = message; }
     public void setEndReached(boolean reached) {
         endReached = reached;
         updateVisibleWindow();
@@ -215,31 +217,31 @@ public final class NfiDropdown<T> {
 
     public boolean keyPressed(int keyCode) {
         if (!open) return false;
-        if (keyCode == 256) {
+        if (keyCode == Keyboard.KEY_ESCAPE) {
             close();
             return true;
         }
         int selected = Math.max(0, values.indexOf(binding.get()));
-        if ((keyCode == 264 || keyCode == 265) && !values.isEmpty()) {
-            selected = Math.clamp(selected + (keyCode == 264 ? 1 : -1), 0, values.size() - 1);
+        if ((keyCode == Keyboard.KEY_DOWN || keyCode == Keyboard.KEY_UP) && !values.isEmpty()) {
+            selected = Math.clamp(selected + (keyCode == Keyboard.KEY_DOWN ? 1 : -1), 0, values.size() - 1);
             binding.set(values.get(selected));
             reveal(selected);
             syncFromBinding();
             return true;
         }
-        if (keyCode == 257 || keyCode == 335) {
+        if (keyCode == Keyboard.KEY_RETURN || keyCode == Keyboard.KEY_NUMPADENTER) {
             close();
             return true;
         }
         return false;
     }
 
-    public void renderPopup(GuiGraphics graphics, int mouseX, int mouseY, float delta) {
+    public void renderPopup(NfiGraphics graphics, int mouseX, int mouseY, float delta) {
         if (!open) return;
         int popupHeight = popupHeight();
         int top = popupTop();
-        graphics.pose().pushPose();
-        graphics.pose().translate(0.0f, 0.0f, 500.0f);
+        GlStateManager.pushMatrix();
+        GlStateManager.translate(0.0f, 0.0f, 500.0f);
         NfiUiRenderer.panel(graphics, popupX(), top - 1,
             popupWidth, popupHeight + 2);
         for (int slot = 0; slot < visibleRows; slot++) {
@@ -256,15 +258,15 @@ public final class NfiDropdown<T> {
         }
         renderScrollbar(graphics, top);
         if (showEndMessage) {
-            NfiUiRenderer.centeredText(graphics, net.minecraft.client.Minecraft.getInstance().font,
+            NfiUiRenderer.centeredText(graphics, net.minecraft.client.Minecraft.getMinecraft().fontRenderer,
                 endMessage, popupX() + popupWidth / 2, top + visibleRows * ROW_HEIGHT + 3,
                 NfiUiRenderer.controlTextColor(true));
         }
-        graphics.pose().popPose();
+        GlStateManager.popMatrix();
     }
 
     /** Kept for existing callers. */
-    public void renderPopupBackground(GuiGraphics graphics, int color) {
+    public void renderPopupBackground(NfiGraphics graphics, int color) {
         renderPopup(graphics, Integer.MIN_VALUE, Integer.MIN_VALUE, 0.0f);
     }
 
@@ -293,8 +295,8 @@ public final class NfiDropdown<T> {
             if (index < values.size()) {
                 option.setMessage(labelFactory.apply(values.get(index)));
                 option.setSelected(java.util.Objects.equals(values.get(index), binding.get()));
-                Component tooltip = optionTooltipFactory == null ? null : optionTooltipFactory.apply(values.get(index));
-                option.setTooltip(tooltip == null ? null : net.minecraft.client.gui.components.Tooltip.create(tooltip));
+                String tooltip = optionTooltipFactory == null ? null : optionTooltipFactory.apply(values.get(index));
+                option.setTooltip(tooltip == null ? null : (tooltip));
             } else {
                 option.setTooltip(null);
             }
@@ -357,7 +359,7 @@ public final class NfiDropdown<T> {
         return popupLeft == Integer.MIN_VALUE ? group.x() : popupLeft;
     }
 
-    private void renderScrollbar(GuiGraphics graphics, int top) {
+    private void renderScrollbar(NfiGraphics graphics, int top) {
         int maximum = maximumScroll();
         if (maximum <= 0) return;
         int trackHeight = popupHeight();
@@ -375,7 +377,7 @@ public final class NfiDropdown<T> {
 
     @FunctionalInterface
     public interface OptionRenderer<T> {
-        void render(GuiGraphics graphics, T value, int x, int y, int width, int height, boolean selected);
+        void render(NfiGraphics graphics, T value, int x, int y, int width, int height, boolean selected);
     }
 
     @FunctionalInterface

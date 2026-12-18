@@ -2,12 +2,12 @@ package mycraft.yuyears.neofavoriteitems.application;
 
 import mycraft.yuyears.neofavoriteitems.FavoritesManager;
 import mycraft.yuyears.neofavoriteitems.common.util.ReflectionHelper;
-import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.entity.player.Inventory;
-import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.inventory.AbstractContainerMenu;
-import net.minecraft.world.inventory.Slot;
-import net.minecraft.world.item.ItemStack;
+import net.minecraft.entity.player.EntityPlayerMP;
+import net.minecraft.entity.player.InventoryPlayer;
+import net.minecraft.entity.player.EntityPlayer;
+import net.minecraft.inventory.Container;
+import net.minecraft.inventory.Slot;
+import net.minecraft.item.ItemStack;
 
 /** Common policy boundary used by small, optional third-party compatibility hooks. */
 public final class ExternalInventoryGuard {
@@ -15,28 +15,29 @@ public final class ExternalInventoryGuard {
 
     public static MutationDecision beforeMutation(InventoryMutationContext context) {
         if (context == null || context.player() == null || context.inventoryIndex() < 0
-            || context.inventoryIndex() >= context.player().getInventory().getContainerSize()) {
+            || context.inventoryIndex() >= context.player().inventory.getSizeInventory()) {
             return MutationDecision.ALLOW;
         }
-        Inventory inventory = context.player().getInventory();
+        InventoryPlayer inventory = context.player().inventory;
         boolean denied = context.direction() == InventoryMutationContext.Direction.EXTRACT
             ? ServerFavoriteService.shouldPreventInventoryRemove(inventory, context.inventoryIndex())
             : ServerFavoriteService.shouldPreventInventoryReceive(inventory, context.inventoryIndex(), context.stack());
         return denied ? MutationDecision.DENY : MutationDecision.ALLOW;
     }
 
-    public static boolean isFavoriteSlot(Player player, int inventoryIndex) {
-        if (player == null || inventoryIndex < 0 || inventoryIndex >= player.getInventory().getContainerSize()) return false;
-        FavoritesManager.getStateService().setPlayer(player.getUUID());
+    public static boolean isFavoriteSlot(EntityPlayer player, int inventoryIndex) {
+        if (player == null || inventoryIndex < 0 || inventoryIndex >= player.inventory.getSizeInventory()) return false;
+        if (player.world.isRemote) FavoritesManager.getStateService().useClientState();
+        else FavoritesManager.getStateService().setPlayer(player.getUniqueID());
         return FavoritesManager.getInstance().isSlotFavorite(inventoryIndex);
     }
 
-    public static boolean deniesMoveRegionTarget(ServerPlayer player, AbstractContainerMenu menu, ItemStack incoming) {
+    public static boolean deniesMoveRegionTarget(EntityPlayerMP player, Container menu, ItemStack incoming) {
         if (player == null || menu == null || incoming == null || incoming.isEmpty()) return false;
-        for (Slot slot : menu.slots) {
-            if (slot.container != player.getInventory() || !canReceive(slot, incoming)) continue;
+        for (Slot slot : menu.inventorySlots) {
+            if (slot.inventory != player.inventory || !canReceive(slot, incoming)) continue;
             InventoryMutationContext context = new InventoryMutationContext(
-                player, slot.getContainerSlot(), incoming,
+                player, slot.getSlotIndex(), incoming,
                 InventoryMutationContext.Direction.INSERT,
                 InventoryMutationContext.Source.EXTERNAL_TRANSFER
             );
@@ -53,8 +54,8 @@ public final class ExternalInventoryGuard {
     }
 
     private static boolean canReceive(Slot slot, ItemStack incoming) {
-        ItemStack current = slot.getItem();
-        return current.isEmpty() || ItemStack.isSameItemSameComponents(current, incoming)
-            && current.getCount() < slot.getMaxStackSize(current);
+        ItemStack current = slot.getStack();
+        return current.isEmpty() || net.minecraftforge.items.ItemHandlerHelper.canItemStacksStack(current, incoming)
+            && current.getCount() < slot.getItemStackLimit(current);
     }
 }

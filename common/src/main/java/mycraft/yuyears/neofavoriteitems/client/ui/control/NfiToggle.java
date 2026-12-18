@@ -2,18 +2,17 @@ package mycraft.yuyears.neofavoriteitems.client.ui.control;
 
 import java.util.function.Function;
 import mycraft.yuyears.neofavoriteitems.client.ui.binding.NfiValueBinding;
-import net.minecraft.network.chat.Component;
 
 public final class NfiToggle {
     private final NfiValueBinding<Boolean> binding;
-    private final Function<Boolean, Component> messageFactory;
+    private final Function<Boolean, String> messageFactory;
     private final NfiButton button;
 
     public NfiToggle(int x, int y, int width, int height, NfiValueBinding<Boolean> binding,
-                     Function<Boolean, Component> messageFactory) {
+                     Function<Boolean, String> messageFactory) {
         this.binding = binding;
         this.messageFactory = messageFactory;
-        this.button = new NfiButton(x, y, width, height, Component.empty(), ignored -> toggle());
+        this.button = new NfiButton(x, y, width, height, "", ignored -> toggle());
         syncFromBinding();
     }
 

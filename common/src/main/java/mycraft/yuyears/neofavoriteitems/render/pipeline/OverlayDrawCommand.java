@@ -2,7 +2,7 @@ package mycraft.yuyears.neofavoriteitems.render.pipeline;
 
 import mycraft.yuyears.neofavoriteitems.render.OverlayLayerType;
 import mycraft.yuyears.neofavoriteitems.render.OverlayColorMode;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.util.ResourceLocation;
 
 public record OverlayDrawCommand(
     OverlayLayerType type,

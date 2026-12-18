@@ -5,12 +5,12 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.HashSet;
 import java.util.Set;
-import com.mojang.blaze3d.platform.NativeImage;
+import java.awt.image.BufferedImage;
 import mycraft.yuyears.neofavoriteitems.DebugLogger;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.DynamicTexture;
-import net.minecraft.resources.ResourceLocation;
-import net.minecraft.server.packs.resources.ResourceManager;
+import net.minecraft.util.ResourceLocation;
+import net.minecraft.client.resources.IResourceManager;
 
 /** Lazily creates color-transformed textures; no per-frame pixel work. */
 public final class TintedTextureRegistry {
@@ -20,14 +20,14 @@ public final class TintedTextureRegistry {
     private static final double[] LINEAR_SRGB = createLinearSrgbLut();
     private final Map<Key, ResourceLocation> textures = new LinkedHashMap<>(16, 0.75f, true);
     private final Set<ResourceLocation> generatedTextures = new HashSet<>();
-    private ResourceManager resourceManager;
+    private IResourceManager resourceManager;
 
     public ResourceLocation resolve(ResourceLocation source, int color) {
         return resolve(source, color, OverlayColorMode.TINT);
     }
 
     public ResourceLocation resolve(ResourceLocation source, int color, OverlayColorMode mode) {
-        ResourceManager current = Minecraft.getInstance().getResourceManager();
+        IResourceManager current = Minecraft.getMinecraft().getResourceManager();
         if (current != resourceManager) {
             clear();
             resourceManager = current;
@@ -43,47 +43,41 @@ public final class TintedTextureRegistry {
     }
 
     public void clear() {
-        var textureManager = Minecraft.getInstance().getTextureManager();
-        generatedTextures.forEach(textureManager::release);
+        var textureManager = Minecraft.getMinecraft().getTextureManager();
+        // Reload listeners can run before Minecraft initializes its texture manager.
+        if (textureManager != null) {
+            generatedTextures.forEach(textureManager::deleteTexture);
+        }
         textures.clear();
         generatedTextures.clear();
         resourceManager = null;
     }
 
     private ResourceLocation create(Key key) {
-        NativeImage customSource = null;
         try {
-            var resource = Minecraft.getInstance().getResourceManager().getResource(key.source);
-            var customManager = mycraft.yuyears.neofavoriteitems.PlatformFavoriteSupport.getCustomTextureManager();
-            customSource = resource.isEmpty() && customManager != null ? customManager.readSource(key.source) : null;
-            if (resource.isEmpty() && customSource == null) return key.source;
-            try (var stream = resource.isPresent() ? resource.get().open() : null;
-                 NativeImage source = customSource != null ? customSource : NativeImage.read(stream)) {
-                customSource = null;
-                if (source.getWidth() > TextureRegistry.MAX_TEXTURE_DIMENSION
-                    || source.getHeight() > TextureRegistry.MAX_TEXTURE_DIMENSION
-                    || source.getWidth() * source.getHeight() > TextureRegistry.MAX_TEXTURE_PIXELS) {
-                    DebugLogger.warn("Tint source exceeds texture limits: {} ({}x{})", key.source,
-                        source.getWidth(), source.getHeight());
-                    return key.source;
+            var custom = mycraft.yuyears.neofavoriteitems.PlatformFavoriteSupport.getCustomTextureManager();
+            BufferedImage source = custom == null ? null : custom.readSource(key.source);
+            if (source == null) {
+                try (var resource = Minecraft.getMinecraft().getResourceManager().getResource(key.source);
+                     var stream = resource.getInputStream()) {
+                    source = TextureRegistry.decode(stream);
                 }
-                NativeImage tinted = new NativeImage(source.getWidth(), source.getHeight(), false);
-                int[] tintLut = key.mode == OverlayColorMode.TINT ? createTintLut(key.rgb) : null;
-                for (int y = 0; y < source.getHeight(); y++) {
-                    for (int x = 0; x < source.getWidth(); x++) {
-                        int pixel = source.getPixelRGBA(x, y);
-                        tinted.setPixelRGBA(x, y, transformPixel(pixel, key.rgb, key.mode, tintLut));
-                    }
-                }
-                ResourceLocation generated = Minecraft.getInstance().getTextureManager().register(
-                    "nfi_tint_" + Integer.toUnsignedString(key.hashCode(), 36),
-                    new DynamicTexture(tinted)
-                );
-                generatedTextures.add(generated);
-                return generated;
             }
+            int width = source.getWidth(), height = source.getHeight();
+            DynamicTexture tinted = new DynamicTexture(width, height);
+            int[] pixels = tinted.getTextureData();
+            int[] lut = key.mode == OverlayColorMode.TINT ? createTintLut(key.rgb) : null;
+            for (int y = 0; y < height; y++) {
+                for (int x = 0; x < width; x++) {
+                    pixels[y * width + x] = transformPixel(source.getRGB(x, y), key.rgb, key.mode, lut);
+                }
+            }
+            tinted.updateDynamicTexture();
+            ResourceLocation generated = Minecraft.getMinecraft().getTextureManager()
+                .getDynamicTextureLocation("nfi_tint", tinted);
+            generatedTextures.add(generated);
+            return generated;
         } catch (IOException | RuntimeException exception) {
-            if (customSource != null) customSource.close();
             DebugLogger.warn("Failed to tint overlay texture {}: {}", key.source, exception.toString());
             return key.source;
         }
@@ -95,31 +89,31 @@ public final class TintedTextureRegistry {
         ResourceLocation texture = iterator.next().getValue();
         iterator.remove();
         if (generatedTextures.remove(texture)) {
-            Minecraft.getInstance().getTextureManager().release(texture);
+            Minecraft.getMinecraft().getTextureManager().deleteTexture(texture);
         }
     }
 
-    static int transformPixel(int abgr, int rgb, OverlayColorMode mode) {
-        return transformPixel(abgr, rgb, mode, mode == OverlayColorMode.TINT ? createTintLut(rgb) : null);
+    static int transformPixel(int argb, int rgb, OverlayColorMode mode) {
+        return transformPixel(argb, rgb, mode, mode == OverlayColorMode.TINT ? createTintLut(rgb) : null);
     }
 
-    private static int transformPixel(int abgr, int rgb, OverlayColorMode mode, int[] tintLut) {
+    private static int transformPixel(int argb, int rgb, OverlayColorMode mode, int[] tintLut) {
         if (mode == OverlayColorMode.GRAYSCALE) {
             int luminance = Math.round(
-                (abgr & 0xFF) * 0.2126f
-                    + ((abgr >> 8) & 0xFF) * 0.7152f
-                    + ((abgr >> 16) & 0xFF) * 0.0722f
+                ((argb >> 16) & 0xFF) * 0.2126f
+                    + ((argb >> 8) & 0xFF) * 0.7152f
+                    + (argb & 0xFF) * 0.0722f
             );
-            return (abgr & 0xFF000000) | (luminance << 16) | (luminance << 8) | luminance;
+            return (argb & 0xFF000000) | (luminance << 16) | (luminance << 8) | luminance;
         }
         if (mode == OverlayColorMode.REPLACE) {
-            return (abgr & 0xFF000000) | ((rgb & 0xFF) << 16) | (rgb & 0xFF00) | ((rgb >> 16) & 0xFF);
+            return (argb & 0xFF000000) | (rgb & 0x00FFFFFF);
         }
         if (mode == OverlayColorMode.TINT && tintLut != null) {
-            int index = (int) Math.round(oklabLightness(abgr) * (TINT_LUT_SIZE - 1));
-            return (abgr & 0xFF000000) | tintLut[Math.clamp(index, 0, TINT_LUT_SIZE - 1)];
+            int index = (int) Math.round(oklabLightness(argb) * (TINT_LUT_SIZE - 1));
+            return (argb & 0xFF000000) | tintLut[Math.clamp(index, 0, TINT_LUT_SIZE - 1)];
         }
-        return abgr;
+        return argb;
     }
 
     private static int[] createTintLut(int rgb) {
@@ -143,10 +137,10 @@ public final class TintedTextureRegistry {
         return lut;
     }
 
-    static double oklabLightness(int abgr) {
-        double r = LINEAR_SRGB[abgr & 0xFF];
-        double g = LINEAR_SRGB[(abgr >> 8) & 0xFF];
-        double b = LINEAR_SRGB[(abgr >> 16) & 0xFF];
+    static double oklabLightness(int argb) {
+        double r = LINEAR_SRGB[(argb >> 16) & 0xFF];
+        double g = LINEAR_SRGB[(argb >> 8) & 0xFF];
+        double b = LINEAR_SRGB[argb & 0xFF];
         double l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
         double m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
         double s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
@@ -202,7 +196,7 @@ public final class TintedTextureRegistry {
         int red = linearToSrgb8(linear[0]);
         int green = linearToSrgb8(linear[1]);
         int blue = linearToSrgb8(linear[2]);
-        return (blue << 16) | (green << 8) | red;
+        return (red << 16) | (green << 8) | blue;
     }
 
     private static double[] oklchToLinearRgb(double lightness, double chroma, double hue) {

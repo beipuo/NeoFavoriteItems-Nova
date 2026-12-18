@@ -12,6 +12,19 @@ public final class ServerConfigAccess {
     private static State state = State.UNKNOWN;
     private static ServerRulesSnapshot snapshot;
     private static long revision;
+    // The remote snapshot must never be persisted over the local world settings.
+    private static NeoFavoriteItemsConfig remoteRules;
+
+    public static NeoFavoriteItemsConfig rules() {
+        if (FavoritesManager.getInstance().isClientState() && remoteRules != null) return remoteRules;
+        return ConfigManager.getInstance().getConfig();
+    }
+
+    public static void updateRules(ServerRulesSnapshot rules) {
+        NeoFavoriteItemsConfig next = new NeoFavoriteItemsConfig();
+        rules.applyTo(next);
+        remoteRules = next;
+    }
 
     private ServerConfigAccess() {}
 
@@ -46,6 +59,7 @@ public final class ServerConfigAccess {
 
     public static void reset() {
         state = State.UNKNOWN;
+        remoteRules = null;
         snapshot = null;
         revision++;
     }

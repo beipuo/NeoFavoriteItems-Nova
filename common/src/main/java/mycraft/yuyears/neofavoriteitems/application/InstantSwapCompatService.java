@@ -1,6 +1,6 @@
 package mycraft.yuyears.neofavoriteitems.application;
 
-import net.minecraft.world.inventory.ClickType;
+import net.minecraft.inventory.ClickType;
 
 import java.util.List;
 import java.util.Optional;

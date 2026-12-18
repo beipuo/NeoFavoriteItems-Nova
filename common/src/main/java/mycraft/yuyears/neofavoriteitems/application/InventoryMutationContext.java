@@ -1,11 +1,11 @@
 package mycraft.yuyears.neofavoriteitems.application;
 
-import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.item.ItemStack;
+import net.minecraft.entity.player.EntityPlayerMP;
+import net.minecraft.item.ItemStack;
 
 /** Loader-neutral input for optional inventory compatibility hooks. */
 public record InventoryMutationContext(
-    ServerPlayer player,
+    EntityPlayerMP player,
     int inventoryIndex,
     ItemStack stack,
     Direction direction,

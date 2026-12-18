@@ -1,21 +1,23 @@
 package mycraft.yuyears.neofavoriteitems.client.ui.layout;
 
+import net.minecraft.client.gui.FontRenderer;
+import mycraft.yuyears.neofavoriteitems.client.ui.NfiGraphics;
+import mycraft.yuyears.neofavoriteitems.client.ui.NfiWidget;
+
 import java.util.List;
 import java.util.IdentityHashMap;
 import java.util.Map;
-import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.network.chat.Component;
 import mycraft.yuyears.neofavoriteitems.client.ui.NfiUiRenderer;
 
 public final class NfiConfigRow {
-    private final Component label;
+    private final String label;
     private final NfiWidgetGroup controls;
-    private final net.minecraft.client.gui.components.AbstractWidget primaryControl;
-    private final List<net.minecraft.client.gui.components.AbstractWidget> rowWidgets;
-    private final Map<net.minecraft.client.gui.components.AbstractWidget, Integer> baseWidths = new IdentityHashMap<>();
+    private final NfiWidget primaryControl;
+    private final List<NfiWidget> rowWidgets;
+    private final Map<NfiWidget, Integer> baseWidths = new IdentityHashMap<>();
     private int widgetGap = 8;
 
-    public NfiConfigRow(Component label, net.minecraft.client.gui.components.AbstractWidget control) {
+    public NfiConfigRow(String label, NfiWidget control) {
         this.label = label;
         this.primaryControl = control;
         this.rowWidgets = List.of(control);
@@ -23,12 +25,12 @@ public final class NfiConfigRow {
         this.controls.addRelative(control, 0, 0);
     }
 
-    public NfiConfigRow(Component label, NfiWidgetGroup controls) {
+    public NfiConfigRow(String label, NfiWidgetGroup controls) {
         this(label, controls, controls.widgets());
     }
 
-    public NfiConfigRow(Component label, NfiWidgetGroup controls,
-                        List<net.minecraft.client.gui.components.AbstractWidget> rowWidgets) {
+    public NfiConfigRow(String label, NfiWidgetGroup controls,
+                        List<NfiWidget> rowWidgets) {
         this.label = label;
         this.controls = controls;
         this.primaryControl = null;
@@ -45,7 +47,7 @@ public final class NfiConfigRow {
         return controls;
     }
 
-    List<net.minecraft.client.gui.components.AbstractWidget> widgets() {
+    List<NfiWidget> widgets() {
         // Use live group contents so composite rows restore every child after scrolling.
         if (primaryControl != null) return controls.widgets();
         return controls.widgets().isEmpty() ? rowWidgets : controls.widgets();
@@ -72,8 +74,8 @@ public final class NfiConfigRow {
         }
     }
 
-    void renderLabel(GuiGraphics graphics, net.minecraft.client.gui.Font font, int x, int y, int color) {
+    void renderLabel(NfiGraphics graphics, FontRenderer fontRenderer, int x, int y, int color) {
         int effectiveColor = rowWidgets.stream().anyMatch(widget -> widget.active) ? color : 0xFF808080;
-        NfiUiRenderer.text(graphics, font, label, x, y + 8, effectiveColor);
+        NfiUiRenderer.text(graphics, fontRenderer, label, x, y + 8, effectiveColor);
     }
 }

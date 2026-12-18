@@ -21,10 +21,8 @@ public final class NfiConfigLayout {
 
     private static int append(NfiConfigNode node, int y, int top, int bottom, List<Entry> entries, boolean parentVisible) {
         int height = node.contentHeight();
-        // Rows need full visibility; Section headers are clipped separately by panel.
-        boolean visible = node instanceof NfiConfigSection
-            ? y + node.headerHeight() > top && y < bottom
-            : y >= top && y + height <= bottom;
+        int visibleHeight = node instanceof NfiConfigSection ? node.headerHeight() : height;
+        boolean visible = y >= top && y + visibleHeight <= bottom;
         boolean structuralVisible = parentVisible;
         entries.add(new Entry(node, y, height, structuralVisible, visible));
         int next = y + node.headerHeight();

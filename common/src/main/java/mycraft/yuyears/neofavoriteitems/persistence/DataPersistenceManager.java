@@ -21,7 +21,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Stream;
 
 public class DataPersistenceManager {
-    private static DataPersistenceManager instance;
+    private static final DataPersistenceManager SERVER = new DataPersistenceManager();
+    private static final DataPersistenceManager CLIENT = new DataPersistenceManager();
 
     private final Map<UUID, byte[]> cachedPlayerData = new ConcurrentHashMap<>();
     private Path saveDirectory;
@@ -35,10 +36,11 @@ public class DataPersistenceManager {
     private DataPersistenceManager() {}
 
     public static DataPersistenceManager getInstance() {
-        if (instance == null) {
-            instance = new DataPersistenceManager();
-        }
-        return instance;
+        return SERVER;
+    }
+
+    public static DataPersistenceManager client() {
+        return CLIENT;
     }
 
     public synchronized void initialize(Path gameDirectory, Path worldDirectory, boolean isServerSide) {
@@ -62,7 +64,7 @@ public class DataPersistenceManager {
         );
 
         try {
-            Files.createDirectories(saveDirectory);
+            Files.createDirectories(resolveStorageRoot());
         } catch (IOException e) {
             DebugLogger.error("Failed to create favorite save directory: {}", saveDirectory);
             DebugLogger.error("Favorite save directory initialization failure", e);
@@ -139,10 +141,10 @@ public class DataPersistenceManager {
             if (isServerSide && legacyServerStorageRoot != null) {
                 Path legacyServerSavePath = getLegacyServerSavePath(playerUUID);
                 byte[] legacyServerData = readData(legacyServerSavePath);
-                if (legacyServerData != null) {
+                if (legacyServerData != null && !legacyServerSavePath.normalize().equals(currentSavePath.normalize())) {
                     if (data == null || (isEmptyFavoriteData(data) && !isEmptyFavoriteData(legacyServerData))) {
                         data = legacyServerData;
-                        writeData(currentSavePath, data);
+                        if (writeData(currentSavePath, data)) deleteIfExists(legacyServerSavePath);
                         DebugLogger.debug(
                             "Persistence migrated legacy server data: uuid={} legacyPath={} currentPath={} slots={}",
                             playerUUID,
@@ -151,16 +153,13 @@ public class DataPersistenceManager {
                             describePayload(data)
                         );
                     }
-                    deleteIfExists(legacyServerSavePath);
-                    DebugLogger.debug("Persistence removed legacy server data: uuid={} legacyPath={}", playerUUID, legacyServerSavePath);
                 }
             }
             if (data == null && worldSaveDirectory == null) {
                 Path legacySavePath = getLegacyClientSavePath(playerUUID);
                 data = readData(legacySavePath);
                 if (data != null) {
-                    writeData(currentSavePath, data);
-                    deleteIfExists(legacySavePath);
+                    if (writeData(currentSavePath, data)) deleteIfExists(legacySavePath);
                     DebugLogger.debug(
                         "Persistence migrated legacy client data: uuid={} legacyPath={} currentPath={} slots={}",
                         playerUUID,
@@ -175,8 +174,8 @@ public class DataPersistenceManager {
             }
         }
 
+        FavoritesManager.getCodec().deserialize(data);
         if (data != null) {
-            FavoritesManager.getCodec().deserialize(data);
             DebugLogger.debug(
                 "Persistence loaded player: uuid={} slots={} payloadLength={}",
                 playerUUID,
@@ -307,7 +306,7 @@ public class DataPersistenceManager {
 
             int length = dataInputStream.readInt();
             long maxExpectedLength = Math.max(0L, Files.size(savePath) - Integer.BYTES);
-            if (length < 0 || length > maxExpectedLength) {
+            if (length < 0 || length > 4096 || length > maxExpectedLength) {
                 throw new IOException("Corrupt favorite data length: " + length + " for file " + savePath);
             }
 
@@ -378,7 +377,7 @@ public class DataPersistenceManager {
         }
 
         String sanitized = namespace.trim().replaceAll("[^A-Za-z0-9._-]", "_");
-        if (sanitized.isBlank()) {
+        if (sanitized.isBlank() || sanitized.equals(".") || sanitized.equals("..")) {
             return NeoFavoriteItemsConstants.DEFAULT_SERVER_DIRECTORY;
         }
         return sanitized;

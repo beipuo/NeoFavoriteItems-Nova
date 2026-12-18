@@ -5,42 +5,42 @@ import java.util.HashSet;
 import java.util.Set;
 import java.util.function.IntPredicate;
 import mycraft.yuyears.neofavoriteitems.DebugLogger;
-import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.entity.player.Inventory;
-import net.minecraft.world.inventory.AbstractContainerMenu;
-import net.minecraft.world.inventory.Slot;
+import net.minecraft.entity.player.EntityPlayerMP;
+import net.minecraft.entity.player.InventoryPlayer;
+import net.minecraft.inventory.Container;
+import net.minecraft.inventory.Slot;
 
 public final class ClientSortCompatService {
     private ClientSortCompatService() {}
 
-    public static int[] filterCollectSlotIds(AbstractContainerMenu menu, ServerPlayer player, int[] slotIds) {
+    public static int[] filterCollectSlotIds(Container menu, EntityPlayerMP player, int[] slotIds) {
         if (slotIds == null || slotIds.length == 0) {
             return slotIds;
         }
         return filterCollectSlotIds(menu, slotIds);
     }
 
-    public static int[] filterCollectSlotIds(AbstractContainerMenu menu, int[] slotIds) {
+    public static int[] filterCollectSlotIds(Container menu, int[] slotIds) {
         return filterMoveSlotIds(menu, slotIds, "collect", "scope");
     }
 
-    public static int[] filterTransferSourceSlotIds(AbstractContainerMenu menu, int[] slotIds) {
+    public static int[] filterTransferSourceSlotIds(Container menu, int[] slotIds) {
         return filterMoveSlotIds(menu, slotIds, "transfer", "source");
     }
 
-    public static int[] filterTransferTargetSlotIds(AbstractContainerMenu menu, int[] slotIds) {
+    public static int[] filterTransferTargetSlotIds(Container menu, int[] slotIds) {
         return filterMoveSlotIds(menu, slotIds, "transfer", "target");
     }
 
-    public static int[] filterStackFillSourceSlotIds(AbstractContainerMenu menu, int[] slotIds) {
+    public static int[] filterStackFillSourceSlotIds(Container menu, int[] slotIds) {
         return filterMoveSlotIds(menu, slotIds, "stack_fill", "source");
     }
 
-    public static int[] filterStackFillTargetSlotIds(AbstractContainerMenu menu, int[] slotIds) {
+    public static int[] filterStackFillTargetSlotIds(Container menu, int[] slotIds) {
         return filterMoveSlotIds(menu, slotIds, "stack_fill", "target");
     }
 
-    private static int[] filterMoveSlotIds(AbstractContainerMenu menu, int[] slotIds, String operation, String role) {
+    private static int[] filterMoveSlotIds(Container menu, int[] slotIds, String operation, String role) {
         if (slotIds == null || slotIds.length == 0) {
             return slotIds;
         }
@@ -57,14 +57,14 @@ public final class ClientSortCompatService {
         return filtered;
     }
 
-    public static int[] stabilizeSortMapping(AbstractContainerMenu menu, ServerPlayer player, int[] slotMapping) {
+    public static int[] stabilizeSortMapping(Container menu, EntityPlayerMP player, int[] slotMapping) {
         if (slotMapping == null || slotMapping.length < 2) {
             return slotMapping;
         }
         return stabilizeSortMapping(menu, slotMapping);
     }
 
-    public static int[] stabilizeSortMapping(AbstractContainerMenu menu, int[] slotMapping) {
+    public static int[] stabilizeSortMapping(Container menu, int[] slotMapping) {
         if (slotMapping == null || slotMapping.length < 2) {
             return slotMapping;
         }
@@ -147,15 +147,15 @@ public final class ClientSortCompatService {
         return protectedSlots;
     }
 
-    private static boolean isProtectedPlayerMenuSlot(AbstractContainerMenu menu, int menuSlotId) {
-        if (menu == null || menuSlotId < 0 || menuSlotId >= menu.slots.size()) {
+    private static boolean isProtectedPlayerMenuSlot(Container menu, int menuSlotId) {
+        if (menu == null || menuSlotId < 0 || menuSlotId >= menu.inventorySlots.size()) {
             return false;
         }
 
-        Slot slot = menu.slots.get(menuSlotId);
-        if (!(slot.container instanceof Inventory inventory)) {
+        Slot slot = menu.inventorySlots.get(menuSlotId);
+        if (!(slot.inventory instanceof InventoryPlayer inventory)) {
             return false;
         }
-        return ServerFavoriteService.shouldProtectInventorySlotForExternalMove(inventory, slot.getContainerSlot());
+        return ServerFavoriteService.shouldProtectInventorySlotForExternalMove(inventory, slot.getSlotIndex());
     }
 }

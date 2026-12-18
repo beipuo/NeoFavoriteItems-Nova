@@ -1,7 +1,7 @@
 package mycraft.yuyears.neofavoriteitems.client.ui.layout;
 
-import net.minecraft.client.gui.components.AbstractWidget;
-import net.minecraft.network.chat.Component;
+import mycraft.yuyears.neofavoriteitems.client.ui.NfiWidget;
+
 
 /** Explicit parent handle for building nested configuration sections. */
 public final class NfiConfigSectionHandle {
@@ -13,18 +13,18 @@ public final class NfiConfigSectionHandle {
         this.section = section;
     }
 
-    public NfiConfigSectionHandle add(Component label, AbstractWidget widget) {
+    public NfiConfigSectionHandle add(String label, NfiWidget widget) {
         panel.addToSection(section, new NfiConfigRow(label, widget));
         return this;
     }
 
-    public NfiConfigSectionHandle add(Component label, NfiWidgetGroup group,
-                                      java.util.List<AbstractWidget> widgets) {
+    public NfiConfigSectionHandle add(String label, NfiWidgetGroup group,
+                                      java.util.List<NfiWidget> widgets) {
         panel.addToSection(section, new NfiConfigRow(label, group, widgets));
         return this;
     }
 
-    public NfiConfigSectionHandle child(Component title, String stableKey) {
+    public NfiConfigSectionHandle child(String title, String stableKey) {
         return panel.beginHandleChild(section, title, stableKey);
     }
 

@@ -1,10 +1,10 @@
 package mycraft.yuyears.neofavoriteitems;
 
-import com.mojang.logging.LogUtils;
-import org.slf4j.Logger;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 
 public final class DebugLogger {
-    private static final Logger LOGGER = LogUtils.getLogger();
+    private static final Logger LOGGER = LogManager.getLogger(NeoFavoriteItemsMod.MOD_ID);
     private static final String DEBUG_PREFIX = "[NeoFavoriteItems Debug] ";
     private static final String LOG_PREFIX = "[NeoFavoriteItems] ";
 

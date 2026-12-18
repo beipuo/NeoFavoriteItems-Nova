@@ -1,12 +1,12 @@
 package mycraft.yuyears.neofavoriteitems.render;
 
-import com.mojang.blaze3d.platform.NativeImage;
+import java.awt.image.BufferedImage;
 import mycraft.yuyears.neofavoriteitems.DebugLogger;
 import mycraft.yuyears.neofavoriteitems.NeoFavoriteItemsMod;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.DynamicTexture;
-import net.minecraft.resources.ResourceLocation;
-import net.minecraft.server.packs.resources.ResourceManager;
+import net.minecraft.util.ResourceLocation;
+import net.minecraft.client.resources.IResourceManager;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -25,7 +25,7 @@ public final class CustomTextureManager implements AutoCloseable {
     private final CustomAssetRegistry registry;
     private final Map<String, Loaded> loaded = new HashMap<>();
     private final Map<ResourceLocation, CustomAssetEntry> entriesByTexture = new HashMap<>();
-    private ResourceManager resourceManager;
+    private IResourceManager resourceManager;
     private boolean initialized;
 
     public CustomTextureManager(CustomAssetRegistry registry) {
@@ -33,7 +33,11 @@ public final class CustomTextureManager implements AutoCloseable {
     }
 
     public synchronized RefreshResult refresh() {
-        ResourceManager current = Minecraft.getInstance().getResourceManager();
+        // The first resource reload can precede texture-manager initialization.
+        if (Minecraft.getMinecraft().getTextureManager() == null) {
+            return new RefreshResult(registry.refresh(), List.of(), List.of(), List.of());
+        }
+        IResourceManager current = Minecraft.getMinecraft().getResourceManager();
         if (current != resourceManager) {
             releaseAll();
             resourceManager = current;
@@ -76,7 +80,7 @@ public final class CustomTextureManager implements AutoCloseable {
         return loadedTexture == null ? null : loadedTexture.metadata;
     }
 
-    public synchronized NativeImage readSource(ResourceLocation texture) {
+    public synchronized BufferedImage readSource(ResourceLocation texture) {
         CustomAssetEntry entry = entriesByTexture.get(texture);
         if (entry == null) return null;
         try {
@@ -104,11 +108,11 @@ public final class CustomTextureManager implements AutoCloseable {
     }
 
     private void ensureLoaded() {
-        if (!initialized || resourceManager != Minecraft.getInstance().getResourceManager()) refresh();
+        if (!initialized || resourceManager != Minecraft.getMinecraft().getResourceManager()) refresh();
     }
 
     private boolean load(CustomAssetEntry entry) {
-        NativeImage image = null;
+        BufferedImage image = null;
         try {
             image = readImage(entry);
             int width = image.getWidth();
@@ -118,20 +122,20 @@ public final class CustomTextureManager implements AutoCloseable {
                 throw new IOException("image exceeds 1024px/1048576px limits: " + width + "x" + height);
             }
             ResourceLocation location = locationFor(entry.id());
-            Minecraft.getInstance().getTextureManager().register(location, new DynamicTexture(image));
+            Minecraft.getMinecraft().getTextureManager().loadTexture(location, new DynamicTexture(image));
             image = null;
             Loaded loadedTexture = new Loaded(entry, location, new TextureRegistry.TextureMetadata(width, height));
             loaded.put(entry.id(), loadedTexture);
             entriesByTexture.put(location, entry);
             return true;
         } catch (IOException | RuntimeException exception) {
-            if (image != null) image.close();
+            if (image != null) image.flush();
             DebugLogger.warn("Custom texture rejected: file={} error={}", entry.fileName(), exception.toString());
             return false;
         }
     }
 
-    private static NativeImage readImage(CustomAssetEntry entry) throws IOException {
+    private static BufferedImage readImage(CustomAssetEntry entry) throws IOException {
         try (InputStream stream = Files.newInputStream(entry.path())) {
             byte[] signature = stream.readNBytes(8);
             if (!supportedSignature(signature, entry.extension())) {
@@ -139,7 +143,7 @@ public final class CustomTextureManager implements AutoCloseable {
             }
         }
         try (InputStream stream = Files.newInputStream(entry.path())) {
-            return NativeImage.read(stream);
+            return TextureRegistry.decode(stream);
         }
     }
 
@@ -158,7 +162,7 @@ public final class CustomTextureManager implements AutoCloseable {
         Loaded removed = loaded.remove(id);
         if (removed == null) return;
         entriesByTexture.remove(removed.location);
-        Minecraft.getInstance().getTextureManager().release(removed.location);
+        Minecraft.getMinecraft().getTextureManager().deleteTexture(removed.location);
     }
 
     private void releaseAll() {
@@ -172,7 +176,7 @@ public final class CustomTextureManager implements AutoCloseable {
     private static ResourceLocation locationFor(String id) {
         try {
             byte[] hash = MessageDigest.getInstance("SHA-256").digest(id.getBytes(StandardCharsets.UTF_8));
-            return ResourceLocation.fromNamespaceAndPath(
+            return new ResourceLocation(
                 NeoFavoriteItemsMod.MOD_ID,
                 "dynamic/custom/" + HexFormat.of().formatHex(hash)
             );

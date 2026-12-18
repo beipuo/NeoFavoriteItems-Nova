@@ -1,6 +1,6 @@
 package mycraft.yuyears.neofavoriteitems;
 
-import net.minecraft.network.FriendlyByteBuf;
+import io.netty.buffer.ByteBuf;
 
 public record ServerRulesSnapshot(
     boolean autoUnlockEmptySlots,
@@ -51,7 +51,7 @@ public record ServerRulesSnapshot(
         config.debug.enabled = debugEnabled;
     }
 
-    public void write(FriendlyByteBuf buffer) {
+    public void write(ByteBuf buffer) {
         buffer.writeBoolean(autoUnlockEmptySlots);
         buffer.writeBoolean(lockEmptySlots);
         buffer.writeBoolean(allowItemsIntoLockedEmptySlots);
@@ -62,17 +62,18 @@ public record ServerRulesSnapshot(
         buffer.writeBoolean(preventDrag);
         buffer.writeBoolean(preventSwap);
         buffer.writeBoolean(allowBypassWithKey);
-        buffer.writeEnum(moveBehavior);
+        buffer.writeBoolean(moveBehavior == NeoFavoriteItemsConfig.SlotMoveBehavior.FOLLOW_ITEM);
         buffer.writeBoolean(preserveLockedSlotContents);
         buffer.writeBoolean(debugEnabled);
     }
 
-    public static ServerRulesSnapshot read(FriendlyByteBuf buffer) {
+    public static ServerRulesSnapshot read(ByteBuf buffer) {
         return new ServerRulesSnapshot(
             buffer.readBoolean(), buffer.readBoolean(), buffer.readBoolean(),
             buffer.readBoolean(), buffer.readBoolean(), buffer.readBoolean(),
             buffer.readBoolean(), buffer.readBoolean(), buffer.readBoolean(),
-            buffer.readBoolean(), buffer.readEnum(NeoFavoriteItemsConfig.SlotMoveBehavior.class),
+            buffer.readBoolean(), buffer.readBoolean() ? NeoFavoriteItemsConfig.SlotMoveBehavior.FOLLOW_ITEM
+                : NeoFavoriteItemsConfig.SlotMoveBehavior.STAY_AT_POSITION,
             buffer.readBoolean(), buffer.readBoolean()
         );
     }

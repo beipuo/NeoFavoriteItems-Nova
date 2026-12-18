@@ -1,7 +1,8 @@
 package mycraft.yuyears.neofavoriteitems.client.ui.control;
 
+import net.minecraft.client.resources.I18n;
+
 import mycraft.yuyears.neofavoriteitems.client.ui.binding.NfiValueBinding;
-import net.minecraft.network.chat.Component;
 
 public final class NfiColorButton {
     private final NfiValueBinding<Integer> binding;
@@ -9,7 +10,7 @@ public final class NfiColorButton {
 
     public NfiColorButton(int x, int y, int width, int height, NfiValueBinding<Integer> binding, Runnable onPress) {
         this.binding = binding;
-        this.button = new NfiButton(x, y, width, height, Component.empty(), ignored -> onPress.run());
+        this.button = new NfiButton(x, y, width, height, "", ignored -> onPress.run());
         syncFromBinding();
     }
 
@@ -18,7 +19,7 @@ public final class NfiColorButton {
     }
 
     public void syncFromBinding() {
-        button.setMessage(Component.translatable(
+        button.setMessage(I18n.format(
             "screen.neo_favorite_items.color",
             String.format("#%08X", binding.get())
         ));

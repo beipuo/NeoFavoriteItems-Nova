@@ -1,0 +1,32 @@
+{
+  "required": false,
+  "minVersion": "0.8.5",
+  "compatibilityLevel": "JAVA_25",
+  "package": "mycraft.yuyears.neofavoriteitems.mixin.compat",
+  "mixins": [
+    "AeContainerMixin",
+    "AePlayerInventoryMixin",
+    "AeInternalInventoryMixin",
+    "BogoSortMixin",
+    "BogoShortcutMixin",
+    "BogoInsertMixin",
+    "BogoRefillMixin",
+    "BogoHotbarMixin",
+    "QuarkSortMixin",
+    "QuarkHotbarMixin",
+    "QuarkDropoffMixin",
+    "QuarkOffhandMixin"
+  ],
+  "client": [
+    "AeGuiMixin",
+    "EnderUtilitiesGuiMixin",
+    "EnderUtilitiesInputMixin",
+    "MouseTweaksMixin",
+    "BogoClientPacketMixin",
+    "BogoHudMixin",
+    "QuarkClientHotbarMixin",
+    "InventoryTweaksMixin",
+    "InventoryTweaksMoveMixin"
+  ],
+  "injectors": { "defaultRequire": 0 }
+}

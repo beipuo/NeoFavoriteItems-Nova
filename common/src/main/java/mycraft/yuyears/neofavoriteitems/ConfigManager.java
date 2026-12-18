@@ -221,7 +221,7 @@ public class ConfigManager {
         """;
 
     private static ConfigManager instance;
-    private NeoFavoriteItemsConfig config;
+    private volatile NeoFavoriteItemsConfig config;
     private Path commonConfigPath;
     private Path clientConfigPath;
     private Path clientLogicConfigPath;
@@ -320,7 +320,7 @@ public class ConfigManager {
         externalChangeDetected = false;
     }
 
-    public NeoFavoriteItemsConfig getConfig() {
+    public synchronized NeoFavoriteItemsConfig getConfig() {
         return config;
     }
 
@@ -342,7 +342,7 @@ public class ConfigManager {
         return List.copyOf(loadIssues);
     }
 
-    public void loadConfig() {
+    public synchronized void loadConfig() {
         config = new NeoFavoriteItemsConfig();
         externalChangeDetected = false;
         loadIssues.clear();
@@ -409,10 +409,10 @@ public class ConfigManager {
             clientLogicSaved = saveClientLogicConfig();
         }
 
-        if (legacyExists && (!legacyMigrationAttempted || (legacyMigrationRead && commonSaved && clientSaved))) {
+        if (loadIssues.isEmpty() && legacyExists && (!legacyMigrationAttempted || (legacyMigrationRead && commonSaved && clientSaved && clientLogicSaved))) {
             deleteLegacyConfig();
         }
-        if (legacySplitExists && commonSaved && clientSaved && clientLogicSaved) {
+        if (loadIssues.isEmpty() && legacySplitExists && commonSaved && clientSaved && clientLogicSaved) {
             deleteMigratedConfig(legacyCommonConfigPath);
             deleteMigratedConfig(legacyClientConfigPath);
         }

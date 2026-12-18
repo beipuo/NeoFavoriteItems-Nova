@@ -7,8 +7,8 @@ import java.util.Set;
 import java.util.Map;
 import java.util.HashMap;
 import mycraft.yuyears.neofavoriteitems.domain.LogicalSlotIndex;
-import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.item.ItemStack;
+import net.minecraft.entity.player.EntityPlayer;
+import net.minecraft.item.ItemStack;
 
 /** Resolves HUD item draw calls to player inventory slots without assuming HUD geometry. */
 public final class HudSlotProbe {
@@ -18,9 +18,9 @@ public final class HudSlotProbe {
 
     private HudSlotProbe() {}
 
-    public static Optional<LogicalSlotIndex> resolve(Player player, ItemStack renderedStack) {
+    public static Optional<LogicalSlotIndex> resolve(EntityPlayer player, ItemStack renderedStack) {
         if (player == null || renderedStack == null || renderedStack.isEmpty()) return Optional.empty();
-        return resolve(player.getInventory().items, renderedStack);
+        return resolve(player.inventory.mainInventory, renderedStack);
     }
 
     static Optional<LogicalSlotIndex> resolve(List<ItemStack> inventory, ItemStack renderedStack) {

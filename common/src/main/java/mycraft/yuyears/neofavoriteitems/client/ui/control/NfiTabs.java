@@ -4,7 +4,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Function;
 import mycraft.yuyears.neofavoriteitems.client.ui.binding.NfiValueBinding;
-import net.minecraft.network.chat.Component;
 
 public final class NfiTabs<T> {
     private final NfiValueBinding<T> binding;
@@ -18,7 +17,7 @@ public final class NfiTabs<T> {
         int height,
         NfiValueBinding<T> binding,
         List<T> values,
-        Function<T, Component> labelFactory
+        Function<T, String> labelFactory
     ) {
         if (values.isEmpty()) {
             throw new IllegalArgumentException("values must not be empty");

@@ -2,7 +2,7 @@ package mycraft.yuyears.neofavoriteitems.render;
 
 import mycraft.yuyears.neofavoriteitems.NeoFavoriteItemsConfig;
 import mycraft.yuyears.neofavoriteitems.NeoFavoriteItemsMod;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.util.ResourceLocation;
 
 import java.util.List;
 
@@ -21,9 +21,11 @@ public final class OverlayTextureCatalog {
         LOCK_0("lock_0", null),
         LOCK_1("lock_1", null),
         LOCK_2("lock_2", null),
+        LOCK_3("lock_3", null),
         LOCK("lock", NeoFavoriteItemsConfig.OverlayStyle.LOCK),
         LOCK_FLAT("lock_flat", null),
         MARK("mark", NeoFavoriteItemsConfig.OverlayStyle.MARK),
+        STAR_1("star_1", null),
         STAR("star", NeoFavoriteItemsConfig.OverlayStyle.STAR),
         TAG("tag", NeoFavoriteItemsConfig.OverlayStyle.TAG),
         ARROW_DOWN("arrow_down", null);
@@ -77,7 +79,7 @@ public final class OverlayTextureCatalog {
         return material == null ? materialId : material.id;
     }
 
-    static ResourceLocation textureFor(NeoFavoriteItemsConfig.OverlayStyle style, String materialId) {
+    public static ResourceLocation textureFor(NeoFavoriteItemsConfig.OverlayStyle style, String materialId) {
         if (NO_MATERIAL.equals(materialId)) return null;
         if (materialId != null && materialId.startsWith("custom:")) {
             var manager = mycraft.yuyears.neofavoriteitems.PlatformFavoriteSupport.getCustomTextureManager();
@@ -96,6 +98,6 @@ public final class OverlayTextureCatalog {
     }
 
     private static ResourceLocation texture(String filename) {
-        return ResourceLocation.fromNamespaceAndPath(NeoFavoriteItemsMod.MOD_ID, "textures/" + filename + ".png");
+        return new ResourceLocation(NeoFavoriteItemsMod.MOD_ID, "textures/" + filename + ".png");
     }
 }

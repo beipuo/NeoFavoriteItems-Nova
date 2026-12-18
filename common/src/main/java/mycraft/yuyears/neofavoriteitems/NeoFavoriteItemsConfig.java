@@ -67,7 +67,7 @@ public class NeoFavoriteItemsConfig {
         public OverlayProfileConfig bypass = OverlayProfileConfig.defaultBypass();
         public OverlayProfileConfig lockable = OverlayProfileConfig.defaultLockable();
         public OverlayProfileConfig unlockable = OverlayProfileConfig.defaultUnlockable();
-        /** New bounded model; legacy fields remain until codec/render migration. */
+        /** Layer zero is also accessible through the legacy profile keys. */
         public List<OverlayProfileConfig> lockedLayers = standardLayers(OverlayProfileConfig::defaultLocked);
         public List<OverlayProfileConfig> bypassLayers = standardLayers(OverlayProfileConfig::defaultBypass);
         public List<OverlayProfileConfig> lockableLayers = standardLayers(OverlayProfileConfig::defaultLockable);
@@ -120,7 +120,7 @@ public class NeoFavoriteItemsConfig {
     public static class Feedback {
         public boolean showVisualFeedback = true;
         public boolean playSoundFeedback = true;
-        public String feedbackSound = "minecraft:block.chain.break";
+        public String feedbackSound = "minecraft:block.anvil.land";
         public float feedbackVolume = 0.25f;
         public float feedbackPitch = 1.5f;
         /** Persisted client UI theme name; parsed defensively by ConfigManager. */

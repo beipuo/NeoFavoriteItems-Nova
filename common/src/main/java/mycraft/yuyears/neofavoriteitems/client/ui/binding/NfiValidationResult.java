@@ -1,15 +1,14 @@
 package mycraft.yuyears.neofavoriteitems.client.ui.binding;
 
-import net.minecraft.network.chat.Component;
 
-public record NfiValidationResult(boolean valid, Component message) {
-    private static final NfiValidationResult OK = new NfiValidationResult(true, Component.empty());
+public record NfiValidationResult(boolean valid, String message) {
+    private static final NfiValidationResult OK = new NfiValidationResult(true, "");
 
     public static NfiValidationResult ok() {
         return OK;
     }
 
-    public static NfiValidationResult error(Component message) {
+    public static NfiValidationResult error(String message) {
         return new NfiValidationResult(false, message);
     }
 }

@@ -48,6 +48,10 @@ public class FavoritesManager implements FavoriteStateService, FavoriteSlotCodec
         }
     }
 
+    public boolean isClientState() {
+        return currentPlayerUUID.get() == null;
+    }
+
     @Override
     public void useClientState() {
         currentPlayerUUID.remove();

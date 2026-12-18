@@ -1,7 +1,7 @@
 package mycraft.yuyears.neofavoriteitems.render.pipeline;
 
-import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.math.Axis;
+import net.minecraft.client.renderer.GlStateManager;
+import org.lwjgl.opengl.GL11;
 
 import mycraft.yuyears.neofavoriteitems.render.OverlayLayerType;
 import mycraft.yuyears.neofavoriteitems.render.OverlayProfile;
@@ -11,8 +11,8 @@ import mycraft.yuyears.neofavoriteitems.render.OverlayRenderPhase;
 import mycraft.yuyears.neofavoriteitems.render.OverlayZIndex;
 import mycraft.yuyears.neofavoriteitems.render.TextureRegistry;
 import mycraft.yuyears.neofavoriteitems.render.TintedTextureRegistry;
-import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.resources.ResourceLocation;
+import mycraft.yuyears.neofavoriteitems.client.ui.NfiGraphics;
+import net.minecraft.util.ResourceLocation;
 
 public final class OverlayDrawEngine {
     // Business zIndex is local to NFI. Every above-item layer shares one GUI depth below tooltips.
@@ -43,23 +43,38 @@ public final class OverlayDrawEngine {
         collector.submit(target, profile, phase);
     }
 
-    public void renderOne(GuiGraphics graphics, SlotRenderTarget target, OverlayProfile profile) {
+    public void renderOne(NfiGraphics graphics, SlotRenderTarget target, OverlayProfile profile) {
         beginFrame();
         submit(target, profile);
         render(graphics);
     }
 
-    public void renderOne(GuiGraphics graphics, SlotRenderTarget target, OverlayProfile profile, OverlayRenderPhase phase) {
+    public void renderOne(NfiGraphics graphics, SlotRenderTarget target, OverlayProfile profile, OverlayRenderPhase phase) {
         beginFrame();
         submit(target, profile, phase);
         render(graphics);
     }
 
-    public void render(GuiGraphics graphics) {
-        for (OverlayDrawCommand command : collector.sortedCommands()) {
-            renderCommand(graphics, command);
+    public void render(NfiGraphics graphics) {
+        if (collector.size() == 0) return;
+        boolean light = GL11.glIsEnabled(GL11.GL_LIGHTING);
+        boolean depth = GL11.glIsEnabled(GL11.GL_DEPTH_TEST);
+        boolean blend = GL11.glIsEnabled(GL11.GL_BLEND);
+        boolean alpha = GL11.glIsEnabled(GL11.GL_ALPHA_TEST);
+        GlStateManager.disableLighting();
+        GlStateManager.disableDepth();
+        GlStateManager.disableAlpha();
+        try {
+            for (OverlayDrawCommand command : collector.sortedCommands()) renderCommand(graphics, command);
+        } finally {
+            collector.clear();
+            if (light) GlStateManager.enableLighting();
+            if (depth) GlStateManager.enableDepth();
+            if (alpha) GlStateManager.enableAlpha();
+            if (blend) GlStateManager.enableBlend();
+            else GlStateManager.disableBlend();
+            resetShaderColor();
         }
-        collector.clear();
     }
 
     public int pendingCommandCount() {
@@ -71,17 +86,17 @@ public final class OverlayDrawEngine {
         tintedTextureRegistry.clear();
     }
 
-    private void renderCommand(GuiGraphics graphics, OverlayDrawCommand command) {
-        graphics.pose().pushPose();
+    private void renderCommand(NfiGraphics graphics, OverlayDrawCommand command) {
+        GlStateManager.pushMatrix();
         if (command.zIndex() != 0) {
-            graphics.pose().translate(0.0f, 0.0f, renderDepth(command.zIndex()));
+            GlStateManager.translate(0.0f, 0.0f, renderDepth(command.zIndex()));
         }
         if (command.rotationDegrees() != 0.0f) {
             float centerX = command.x() + command.width() / 2.0f;
             float centerY = command.y() + command.height() / 2.0f;
-            graphics.pose().translate(centerX, centerY, 0.0f);
-            graphics.pose().mulPose(Axis.ZP.rotationDegrees(command.rotationDegrees()));
-            graphics.pose().translate(-centerX, -centerY, 0.0f);
+            GlStateManager.translate(centerX, centerY, 0.0f);
+            GlStateManager.rotate(command.rotationDegrees(), 0, 0, 1);
+            GlStateManager.translate(-centerX, -centerY, 0.0f);
         }
         try {
             if (command.clipToSlot()) {
@@ -107,12 +122,12 @@ public final class OverlayDrawEngine {
             if (command.clipToSlot()) {
                 graphics.disableScissor();
             }
-            graphics.pose().popPose();
+            GlStateManager.popMatrix();
             resetShaderColor();
         }
     }
 
-    private void renderBorder(GuiGraphics graphics, OverlayDrawCommand command) {
+    private void renderBorder(NfiGraphics graphics, OverlayDrawCommand command) {
         int color = applyOpacity(command.color(), command.opacity());
         graphics.fill(command.x(), command.y(), command.x() + command.width(), command.y() + 1, color);
         graphics.fill(command.x(), command.y() + command.height() - 1, command.x() + command.width(), command.y() + command.height(), color);
@@ -121,7 +136,7 @@ public final class OverlayDrawEngine {
     }
 
 
-    private void renderTexture(GuiGraphics graphics, OverlayDrawCommand command) {
+    private void renderTexture(NfiGraphics graphics, OverlayDrawCommand command) {
         ResourceLocation sourceTexture = command.texture();
         if (sourceTexture == null) {
             return;
@@ -133,9 +148,9 @@ public final class OverlayDrawEngine {
         ResourceLocation texture = generatedMode
             ? tintedTextureRegistry.resolve(sourceTexture, command.color(), command.colorMode())
             : sourceTexture;
-        RenderSystem.enableBlend();
-        RenderSystem.defaultBlendFunc();
-        RenderSystem.setShaderColor(
+        GlStateManager.enableBlend();
+        GlStateManager.tryBlendFuncSeparate(770, 771, 1, 0);
+        GlStateManager.color(
             isNative(command.colorMode()) || command.colorMode() == OverlayColorMode.TINT ? 1.0f : colorRed(command.color()),
             isNative(command.colorMode()) || command.colorMode() == OverlayColorMode.TINT ? 1.0f : colorGreen(command.color()),
             isNative(command.colorMode()) || command.colorMode() == OverlayColorMode.TINT ? 1.0f : colorBlue(command.color()),
@@ -178,11 +193,10 @@ public final class OverlayDrawEngine {
     }
 
     private static void resetShaderColor() {
-        RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
+        GlStateManager.color(1.0f, 1.0f, 1.0f, 1.0f);
     }
 
     private static boolean isNative(OverlayColorMode mode) {
-        // GRAYSCALE requires a shader; keep native output on backends without one.
         return mode == OverlayColorMode.NATIVE || mode == OverlayColorMode.ORIGINAL
             || mode == OverlayColorMode.GRAYSCALE;
     }
